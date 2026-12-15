@@ -66,24 +66,17 @@ function sameOrigin(req: FastifyRequest): boolean {
   }
 }
 
-const PUBLIC_PATHS = new Set(['/login', '/api/login', '/favicon.svg', '/favicon.ico']);
+/** Routes that work signed out. Everything else needs a session. '/' sends visitors to the login page itself. */
+const PUBLIC_ROUTES = new Set(['/', '/login', '/api/login', '/favicon.svg', '/favicon.ico', '/assets/*']);
 
 app.addHook('onRequest', async (req, reply) => {
   req.session = getSession(req.cookies[SESSION_COOKIE]);
-  const url = req.url.split('?')[0];
+  // Check the route that matched, never the raw URL: the router decodes "/%61pi/places" to "/api/places".
+  const route = req.routeOptions.url;
+  if (route === undefined || PUBLIC_ROUTES.has(route)) return; // undefined: no such route, a 404
 
-  if (PUBLIC_PATHS.has(url) || url.startsWith('/assets/')) return;
-
-  if (url === '/ws') {
-    if (!sameOrigin(req)) return reply.code(403).send({ error: 'forbidden' });
-    if (!req.session) return reply.code(401).send({ error: 'unauthorized' });
-    return;
-  }
-  if (url.startsWith('/api/')) {
-    if (!req.session) return reply.code(401).send({ error: 'unauthorized' });
-    if (req.method !== 'GET' && !sameOrigin(req)) return reply.code(403).send({ error: 'forbidden' });
-  }
-  // Page routes handle their own redirect below; anything else is a 404.
+  if ((req.method !== 'GET' || route === '/ws') && !sameOrigin(req)) return reply.code(403).send({ error: 'forbidden' });
+  if (!req.session) return reply.code(401).send({ error: 'unauthorized' });
 });
 
 const CSP = [
@@ -123,6 +116,14 @@ function cookieOptions(req: FastifyRequest) {
 
 // ---------------------------------------------------------------- auth API
 
+/** Logins are checked one at a time, so a burst of parallel guesses cannot get in before the limiter counts them. */
+let loginQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const run = loginQueue.then(work);
+  loginQueue = run.catch(() => {});
+  return run;
+}
+
 app.post(
   '/api/login',
   {
@@ -141,31 +142,34 @@ app.post(
   async (req, reply) => {
     if (!sameOrigin(req)) return reply.code(403).send({ error: 'forbidden' });
 
-    const wait = limiter.retryAfterMs(req.ip);
-    if (wait > 0) {
-      const secs = Math.ceil(wait / 1000);
-      reply.header('Retry-After', secs);
-      return reply.code(429).send({ error: 'too_many_attempts', retryAfter: secs });
-    }
+    return oneAtATime(async () => {
+      const wait = limiter.retryAfterMs(req.ip);
+      if (wait > 0) {
+        const secs = Math.ceil(wait / 1000);
+        reply.header('Retry-After', secs);
+        return reply.code(429).send({ error: 'too_many_attempts', retryAfter: secs });
+      }
 
-    const { username, password } = req.body as { username: string; password: string };
-    const user = await checkCredentials(username.trim(), password);
-    if (!user) {
-      limiter.recordFailure(req.ip);
-      req.log.warn({ ip: req.ip }, 'login failed');
-      return reply.code(401).send({ error: 'invalid_credentials' });
-    }
+      const { username, password } = req.body as { username: string; password: string };
+      const user = await checkCredentials(username.trim(), password);
+      if (!user) {
+        limiter.recordFailure(req.ip);
+        req.log.warn({ ip: req.ip }, 'login failed');
+        return reply.code(401).send({ error: 'invalid_credentials' });
+      }
 
-    limiter.recordSuccess(req.ip);
-    destroySession(req.cookies[SESSION_COOKIE]); // never reuse a pre-login session id
-    reply.setCookie(SESSION_COOKIE, createSession(user.id), cookieOptions(req));
-    req.log.info({ ip: req.ip, user: user.username }, 'login ok');
-    return reply.code(204).send();
+      limiter.recordSuccess(req.ip);
+      destroySession(req.cookies[SESSION_COOKIE]); // never reuse a pre-login session id
+      reply.setCookie(SESSION_COOKIE, createSession(user.id), cookieOptions(req));
+      req.log.info({ ip: req.ip, user: user.username }, 'login ok');
+      return reply.code(204).send();
+    });
   },
 );
 
 app.post('/api/logout', async (req, reply) => {
   destroySession(req.cookies[SESSION_COOKIE]);
+  closeEndedSessions();
   reply.clearCookie(SESSION_COOKIE, { path: '/' });
   return reply.code(204).send();
 });
@@ -225,9 +229,14 @@ app.get('/', (req, reply) => (req.session ? sendPage(reply, 'index.html') : repl
 
 interface Client {
   socket: WebSocket;
-  expiresAt: number;
+  token: string | undefined;
 }
 const clients = new Set<Client>();
+
+/** Closes live links whose session expired, was signed out, or was dropped by a password reset. */
+function closeEndedSessions(): void {
+  for (const c of clients) if (!getSession(c.token)) c.socket.close(4401, 'session ended');
+}
 
 function broadcast(message: unknown): void {
   const data = JSON.stringify(message);
@@ -290,7 +299,7 @@ function onClientsChanged() {
 }
 
 app.get('/ws', { websocket: true }, (socket, req) => {
-  const client: Client = { socket, expiresAt: req.session!.expiresAt };
+  const client: Client = { socket, token: req.cookies[SESSION_COOKIE] };
   clients.add(client);
   socket.send(JSON.stringify({ type: 'hello', serverTime: Date.now(), user: req.session!.username }));
   for (const s of sources) socket.send(JSON.stringify(s.snapshot()));
@@ -305,13 +314,10 @@ app.get('/ws', { websocket: true }, (socket, req) => {
   });
 });
 
-// Heartbeat, and close sockets whose session has expired.
+// Heartbeat, and close sockets whose session has ended.
 const heartbeat = setInterval(() => {
-  const now = Date.now();
-  for (const c of clients) {
-    if (c.expiresAt <= now) c.socket.close(4401, 'session expired');
-  }
-  broadcast({ type: 'heartbeat', serverTime: now });
+  closeEndedSessions();
+  broadcast({ type: 'heartbeat', serverTime: Date.now() });
 }, 15_000);
 
 // The history needs quiet hours too: with no browser open, only these two small feeds are read, twice an hour.
