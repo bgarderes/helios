@@ -1,0 +1,22 @@
+/** JSON values in the `cache` table, so slow lists survive a restart. */
+import { db } from './db.ts';
+
+const put = db.prepare(
+  'INSERT INTO cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+);
+const get = db.prepare('SELECT value, updated_at FROM cache WHERE key = ?');
+
+export function saveCache(key: string, value: unknown): void {
+  put.run(key, JSON.stringify(value), Date.now());
+}
+
+/** The saved value and when it was saved, or null when missing, unreadable or older than maxAgeMs. */
+export function loadCache<T>(key: string, maxAgeMs: number): { value: T; at: number } | null {
+  const row = get.get(key) as { value: string; updated_at: number } | undefined;
+  if (!row || Date.now() - row.updated_at > maxAgeMs) return null;
+  try {
+    return { value: JSON.parse(row.value) as T, at: row.updated_at };
+  } catch {
+    return null;
+  }
+}

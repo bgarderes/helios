@@ -1,0 +1,36 @@
+{
+  "name": "basinwatch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Private live map dashboard for Southern California",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --env-file-if-exists=.env --watch-path=server --watch-path=config server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "create-user": "node --env-file-if-exists=.env scripts/create-user.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "build-clip": "node --env-file-if-exists=.env scripts/build-ca-clip.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "@node-rs/argon2": "^2.2.2",
+    "fastify": "^5.12.9",
+    "maplibre-gl": "^6.22.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "concurrently": "^10.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}

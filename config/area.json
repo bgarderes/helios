@@ -1,0 +1,5 @@
+{
+  "name": "Southern California",
+  "bbox": { "south": 32.50, "north": 35.45, "west": -121.00, "east": -114.10 },
+  "clipToCalifornia": true
+}

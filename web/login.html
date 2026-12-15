@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#04070a" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>BASINWATCH · Sign in</title>
+  </head>
+  <body class="login">
+    <canvas id="network" class="login__bg" aria-hidden="true"></canvas>
+    <div class="login__vignette" aria-hidden="true"></div>
+
+    <header class="statusbar">
+      <span><span class="dot dot--ok"></span>&nbsp; Node <b id="host">—</b></span>
+      <span class="spacer"></span>
+      <span>UTC <b id="utc">--:--:--Z</b></span>
+    </header>
+
+    <main class="login__main">
+      <section class="card" aria-labelledby="title">
+        <span class="card__corner card__corner--tl" aria-hidden="true"></span>
+        <span class="card__corner card__corner--tr" aria-hidden="true"></span>
+        <span class="card__corner card__corner--bl" aria-hidden="true"></span>
+        <span class="card__corner card__corner--br" aria-hidden="true"></span>
+
+        <div class="card__brand">
+          <div id="logo"></div>
+          <h1 id="title" class="card__title">BASINWATCH</h1>
+          <p class="card__subtitle">Secure access</p>
+        </div>
+
+        <form id="login-form" class="form" novalidate>
+          <label class="form__label" for="username">Operator ID</label>
+          <input
+            class="form__input"
+            id="username"
+            name="username"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="64"
+            required
+            autofocus
+          />
+
+          <label class="form__label" for="password">Passphrase</label>
+          <input
+            class="form__input"
+            id="password"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            maxlength="256"
+            required
+          />
+
+          <p id="message" class="form__message" role="alert" aria-live="assertive"></p>
+
+          <button id="submit" class="form__button" type="submit">Sign in</button>
+        </form>
+
+        <p class="card__foot">Private system · authorised operator only</p>
+      </section>
+    </main>
+
+    <script type="module" src="/src/login.ts"></script>
+  </body>
+</html>
