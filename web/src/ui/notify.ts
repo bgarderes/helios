@@ -149,7 +149,7 @@ export class PhoneAlerts {
           ? el('ul', { class: 'notify__log' }, ...s.recent.map((r) => el('li', {}, el('b', {}, r.title), el('span', {}, `${fmtPacific(r.at)}${r.urgent ? ', urgent' : ''}`), r.test ? null : el('span', {}, r.text))))
           : el('p', { class: 'now__empty' }, 'Nothing sent yet.'),
       ),
-      el('p', { class: 'drawer__note' }, `Messages go through Pushover${s.encrypted ? ', encrypted so only your phone can read them' : ' and are not end-to-end encrypted'}. They name your places, never their address or position. Not a replacement for official emergency alerts.`),
+      el('p', { class: 'drawer__note' }, `Messages go through Bark${s.encrypted ? ', encrypted so only your phone can read them' : ' and are not end-to-end encrypted'}. They name your places, never their address or position. Not a replacement for official emergency alerts.`),
     );
     if (focused?.startsWith('notify-')) document.getElementById(focused)?.focus();
   }

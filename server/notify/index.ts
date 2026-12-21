@@ -7,7 +7,7 @@ import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { db } from '../db.ts';
 import { miles } from '../geo.ts';
 import type { LayerId, PolledSource } from '../sources/source.ts';
-import { encrypted, send, SendError, setupProblem } from './pushover.ts';
+import { encrypted, send, SendError, setupProblem } from './bark.ts';
 import { findHits, KINDS, SAME_SPOT_MI, type AlertPlace, type Hit, type Kind } from './rules.ts';
 
 db.exec(`
@@ -99,6 +99,13 @@ const sql = {
 
 const bullets = (items: { title: string; text: string }[]) => items.map((i) => `• ${i.title}. ${i.text}`).join('\n');
 
+/** The part of a source's note that matters to alerts. Water outages have no alert. */
+const partsDown = (note = '') =>
+  note
+    .split('\n')
+    .filter((l) => l && !l.includes('LADWP water'))
+    .join('; ');
+
 export class Notifier {
   /** Called when the set of feeds to keep running may have changed. */
   onChange?: () => void;
@@ -113,7 +120,8 @@ export class Notifier {
   private lastError: string | null = null;
   private lastTest = 0;
   private lastTick = 0;
-  private downSince = new Map<LayerId, number>();
+  /** Since when each feed has been down, wholly (`all:`) or at least in part (`any:`). */
+  private downSince = new Map<string, number>();
 
   constructor(sources: PolledSource[], log: FastifyBaseLogger) {
     this.sources = sources;
@@ -225,24 +233,39 @@ export class Notifier {
     this.log.info({ urgent, test }, 'alert sent'); // no place names in the log
   }
 
-  /** Silence must not look like safety: report a feed that has failed for an hour without a break. */
+  /** Silence must not look like safety: report a feed that has failed, even in part, for an hour without a break. */
   private brokenFeeds(now: number): Hit[] {
     if (now - this.lastTick > 5 * 60_000) this.downSince.clear(); // the computer was asleep
     this.lastTick = now;
     const out: Hit[] = [];
     for (const s of this.sources) {
       const key = `feed:${s.id}`;
-      if (!this.needs(s.id) || s.status.state !== 'failed') {
-        this.downSince.delete(s.id);
-        if (s.status.state === 'ok') sql.drop.run(key);
-        continue;
-      }
-      const since = this.downSince.get(s.id) ?? now;
-      this.downSince.set(s.id, since);
-      if (now - since < FEED_DOWN_MS) continue;
+      const failed = s.status.state === 'failed';
+      const missing = s.status.state === 'ok' ? partsDown(s.status.note) : '';
+      const lasting = (what: string, down: boolean): boolean => {
+        if (!down || !this.needs(s.id)) {
+          this.downSince.delete(what);
+          return false;
+        }
+        const since = this.downSince.get(what) ?? now;
+        this.downSince.set(what, since);
+        return now - since >= FEED_DOWN_MS;
+      };
+      const all = lasting(`all:${s.id}`, failed);
+      const any = lasting(`any:${s.id}`, failed || missing !== '');
+      if (s.status.state === 'ok' && !missing) sql.drop.run(key);
+      if (!all && !(any && missing)) continue;
       const kind = KINDS.find((k) => k.sources.includes(s.id))!;
       const source = s.id === 'calfire' ? 'CAL FIRE ' : s.id === 'fires' ? 'satellite ' : '';
-      out.push({ key, kind: 'feed', urgent: false, rank: 0, title: `${kind.label}: alerts not working`, text: `The ${source}feed has been down for over an hour, so events may be missed.`, places: [] });
+      out.push({
+        key,
+        kind: 'feed',
+        urgent: false,
+        rank: all ? 1 : 0, // partly down, then wholly: worth a second message
+        title: `${kind.label}: alerts ${all ? 'not working' : 'only partly working'}`,
+        text: all ? `The ${source}feed has been down for over an hour, so events may be missed.` : `Part of the ${source}feed has been down for over an hour (${missing}), so events may be missed.`,
+        places: [],
+      });
     }
     return out;
   }

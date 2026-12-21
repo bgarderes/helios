@@ -103,7 +103,7 @@ the map. Places are stored only in `data/` (git-ignored). Addresses are just a l
 the app never looks them up or sends them anywhere.
 
 **Phone alerts.** Messages to your phone about trouble near My places, through
-[Pushover](https://pushover.net) (see [Setting up phone alerts](#setting-up-phone-alerts)).
+[Bark](https://bark.day.app), a free iPhone app (see [Setting up phone alerts](#setting-up-phone-alerts)).
 Off until you turn them on in the menu, under *My places > Phone alerts*, where you can also
 choose the kinds of event, the places and the quiet hours, and send a test.
 
@@ -122,10 +122,10 @@ choose the kinds of event, the places and the quiet hours, and send a test.
 - In quiet hours (10 pm to 7 am by default) only urgent ones are sent; the rest come together
   afterwards. Other messages stop at 20 in 24 hours and wait; urgent ones never do.
 - A flood whose gauge could not be checked for a fault yet waits up to 30 minutes.
-- A feed that has failed for over an hour is reported once, so silence does not look like safety.
+- A feed that has failed for over an hour, wholly or in part, is reported once, so silence does not look like safety.
 - The server waits 2 minutes after a start, so events already under way come as one message.
 - Messages name the place and the distance, never its address or position. Without
-  `PUSHOVER_ENCRYPTION_KEY` Pushover can read them.
+  `BARK_ENCRYPTION_KEY` Bark's server can read them.
 - **Limits.** The computer must be on and awake with the server running. Feeds take minutes
   (satellite fire detections, hours), so this is no early warning and does not replace official
   emergency alerts. A standing flood over two days long is treated as a faulty gauge (see River
@@ -384,7 +384,7 @@ It will not show a neighborhood outage or a cell tower down.
 way to reach the operator. Put an email address or a URL in `NWS_CONTACT` in
 `.env`. It is only sent to api.weather.gov and USGS in the `User-Agent`
 header. Without it the app still works and sends a generic identifier.
-Caltrans, CHP, LA Metro, Amtraker, Metrolink, MTS, OpenSky, FIRMS, ArcGIS (outages), IODA, NOAA, AirNow, CAL FIRE, ALERTCalifornia, USGS water, the Iowa Mesonet, Windy and Pushover get a generic identifier only; TomTom gets only the key.
+Caltrans, CHP, LA Metro, Amtraker, Metrolink, MTS, OpenSky, FIRMS, ArcGIS (outages), IODA, NOAA, AirNow, CAL FIRE, ALERTCalifornia, USGS water, the Iowa Mesonet, Windy and Bark get a generic identifier only; TomTom gets only the key.
 
 **Failures.** Each source runs on its own. When one fails, its row in the layer
 panel turns amber and shows its last good time, its last data stays on the map,
@@ -430,18 +430,20 @@ Copy-Item .env.example .env
 
 ### Setting up phone alerts
 
-Pushover is free for 30 days, then $4.99 once for iPhone. It was chosen over free services
-because its urgent messages can sound through silent mode and Do Not Disturb on an iPhone.
+Alerts go through [Bark](https://bark.day.app): a free, open source iPhone app with no account
+and no message limit for normal use. It was chosen over ntfy because its urgent messages can
+sound through silent mode and Focus (Apple's Critical Alerts), which ntfy cannot do on an iPhone.
 
-1. Install **Pushover** on the phone and create an account. Your **user key** is on the
-   dashboard at pushover.net. Put it in `PUSHOVER_USER_KEY`.
-2. At pushover.net/apps/build, create an application called BASINWATCH. Put its API token in
-   `PUSHOVER_APP_TOKEN`.
-3. Optional, recommended: set up end-to-end encryption in the phone app and put the same
-   64-character key in `PUSHOVER_ENCRYPTION_KEY`. Messages are then encrypted on this computer.
-4. Restart the server, open *My places > Phone alerts*, turn them on and send both tests.
-5. In the phone app's settings, turn on **Critical Alerts for high priority**, then send the
-   urgent test with the phone on silent.
+1. Install **Bark** (Bark - Custom Notifications) from the App Store, open it and allow
+   notifications, and critical alerts too when it asks.
+2. The app shows test addresses like `https://api.day.app/YOUR_KEY/...`. Put that key in
+   `BARK_KEY` (pasting the whole address works too). Keep it private: anyone who has it can
+   send messages to the phone.
+3. Restart the server, open *My places > Phone alerts*, turn them on and send both tests, the
+   urgent one with the phone on silent.
+4. Optional, recommended: in the app open **Push Encryption**, choose AES256 and GCM, and enter a key
+   of 32 letters and digits. Put the same key in `BARK_ENCRYPTION_KEY` and restart. Messages are
+   then encrypted on this computer. "Decryption Failed" on the phone means the keys differ.
 
 ### After changing keys
 
@@ -485,7 +487,7 @@ server/               Fastify backend (TypeScript, run directly by Node)
   firecheck.ts        official / likely / fixed source / unconfirmed verdicts
   notify/rules.ts     which events near a place deserve a phone alert
   notify/index.ts     sends each event once, quiet hours, feed warnings, settings
-  notify/pushover.ts  Pushover delivery and encryption
+  notify/bark.ts      Bark delivery and encryption
   time.ts             fixes feeds that label Pacific time as UTC
   cameras-proxy.ts    pass-through for camera stills and video
 scripts/create-user.ts
