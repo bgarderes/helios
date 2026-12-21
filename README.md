@@ -8,8 +8,8 @@ source is free. Personal, non-commercial use.
 > flights, satellite heat detections, CHP incidents, road closures, traffic speeds,
 > trains, Metro rail, buses, power and water outages, internet health, smoke plumes,
 > air quality, fire cross-checks, CAL FIRE incidents, webcams, river cameras, river
-> levels, buoys, wind stations, views, the Now list
-> and My places work.
+> levels, buoys, wind stations, views, the Now list,
+> My places and phone alerts work.
 > Ships are skipped for now (no durable free source; see [Build phases](#build-phases)).
 > The other layers come online in later phases (see [Build phases](#build-phases)).
 
@@ -101,6 +101,35 @@ rules of thumb in `web/src/insights.ts`, not an official ranking.
 within 25), air quality and the nearest cameras. Use *Add* and *Move* to set the spot on
 the map. Places are stored only in `data/` (git-ignored). Addresses are just a label:
 the app never looks them up or sends them anywhere.
+
+**Phone alerts.** Messages to your phone about trouble near My places, through
+[Pushover](https://pushover.net) (see [Setting up phone alerts](#setting-up-phone-alerts)).
+Off until you turn them on in the menu, under *My places > Phone alerts*, where you can also
+choose the kinds of event, the places and the quiet hours, and send a test.
+
+| Event | Alert | Urgent |
+|---|---|---|
+| Fire (CAL FIRE, or "likely" from satellite) | within 25 miles | within 10 miles |
+| Earthquake | M3.5+ within 15 miles, M4.5+ within 50 | M5+ within 50 miles, M6+ within 100 |
+| Weather alert covering the place | severe | extreme, or immediate (flash flood, tornado) |
+| River | minor flooding within 10 miles | moderate or major |
+| Power outage | 1,000+ customers within 3 miles | |
+| Wind | gusts of 58+ mph within 10 miles | |
+| Air quality | index above 150 at the nearest monitor | |
+
+- One message per event, and another only if it gets worse (a fire passing 100, 1,000 or
+  10,000 acres, for example). Restarting the server repeats nothing.
+- In quiet hours (10 pm to 7 am by default) only urgent ones are sent; the rest come together
+  afterwards. Other messages stop at 20 in 24 hours and wait; urgent ones never do.
+- A flood whose gauge could not be checked for a fault yet waits up to 30 minutes.
+- A feed that has failed for over an hour is reported once, so silence does not look like safety.
+- The server waits 2 minutes after a start, so events already under way come as one message.
+- Messages name the place and the distance, never its address or position. Without
+  `PUSHOVER_ENCRYPTION_KEY` Pushover can read them.
+- **Limits.** The computer must be on and awake with the server running. Feeds take minutes
+  (satellite fire detections, hours), so this is no early warning and does not replace official
+  emergency alerts. A standing flood over two days long is treated as a faulty gauge (see River
+  levels). The rules are in `server/notify/rules.ts`.
 
 **Nearest cameras** appear under every incident, closure, outage, quake and fire: road
 cameras within 3 miles and webcams within 15. Closest does not mean it faces the event.
@@ -355,7 +384,7 @@ It will not show a neighborhood outage or a cell tower down.
 way to reach the operator. Put an email address or a URL in `NWS_CONTACT` in
 `.env`. It is only sent to api.weather.gov and USGS in the `User-Agent`
 header. Without it the app still works and sends a generic identifier.
-Caltrans, CHP, LA Metro, Amtraker, Metrolink, MTS, OpenSky, FIRMS, ArcGIS (outages), IODA, NOAA, AirNow, CAL FIRE, ALERTCalifornia, USGS water, the Iowa Mesonet and Windy get a generic identifier only; TomTom gets only the key.
+Caltrans, CHP, LA Metro, Amtraker, Metrolink, MTS, OpenSky, FIRMS, ArcGIS (outages), IODA, NOAA, AirNow, CAL FIRE, ALERTCalifornia, USGS water, the Iowa Mesonet, Windy and Pushover get a generic identifier only; TomTom gets only the key.
 
 **Failures.** Each source runs on its own. When one fails, its row in the layer
 panel turns amber and shows its last good time, its last data stays on the map,
@@ -363,8 +392,8 @@ and it retries (15 s, 30 s, 60 s, ... up to its normal interval). Hover the row
 to see the error. The other layers are not affected.
 
 **Polling** runs only while at least one browser is connected, and stops one
-minute after the last one closes. The one exception is the twice-hourly sample for
-"unusual for this hour" (CHP and outages).
+minute after the last one closes. Two exceptions: the twice-hourly sample for "unusual for
+this hour" (CHP and outages), and, with phone alerts on, the feeds they need.
 
 **Slow starts.** Caltrans can take minutes to send its Los Angeles files, so camera lists
 (up to 30 days old) and closures (up to 6 hours old) are saved in the database and shown
@@ -398,6 +427,23 @@ Copy-Item .env.example .env
 6. **Windy Webcams** (optional, beach and airport cameras): create a free account
    on windy.com, then a Webcams API key at api.windy.com/keys. Put it in
    `WINDY_WEBCAMS_KEY`.
+
+### Setting up phone alerts
+
+Pushover is free for 30 days, then $4.99 once for iPhone. It was chosen over free services
+because its urgent messages can sound through silent mode and Do Not Disturb on an iPhone.
+
+1. Install **Pushover** on the phone and create an account. Your **user key** is on the
+   dashboard at pushover.net. Put it in `PUSHOVER_USER_KEY`.
+2. At pushover.net/apps/build, create an application called BASINWATCH. Put its API token in
+   `PUSHOVER_APP_TOKEN`.
+3. Optional, recommended: set up end-to-end encryption in the phone app and put the same
+   64-character key in `PUSHOVER_ENCRYPTION_KEY`. Messages are then encrypted on this computer.
+4. Restart the server, open *My places > Phone alerts*, turn them on and send both tests.
+5. In the phone app's settings, turn on **Critical Alerts for high priority**, then send the
+   urgent test with the phone on silent.
+
+### After changing keys
 
 Restart the server after editing `.env`. A layer whose key is missing shows
 "Key missing · see README"; a wrong key turns the row amber, and hovering it
@@ -437,6 +483,9 @@ server/               Fastify backend (TypeScript, run directly by Node)
   sources/buoys.ts    NOAA buoys and coast stations
   sources/wind.ts     airport, hill and harbor wind stations
   firecheck.ts        official / likely / fixed source / unconfirmed verdicts
+  notify/rules.ts     which events near a place deserve a phone alert
+  notify/index.ts     sends each event once, quiet hours, feed warnings, settings
+  notify/pushover.ts  Pushover delivery and encryption
   time.ts             fixes feeds that label Pacific time as UTC
   cameras-proxy.ts    pass-through for camera stills and video
 scripts/create-user.ts
@@ -464,7 +513,8 @@ dist/web/             built frontend (git-ignored)
    and air quality
 9. ✅ Public webcams (mountain and ocean; beach and airport with a Windy key)
    Then: grouped menu with views, Now list, My places, nearest cameras, possibly related
-   events, unusual-for-this-hour history; river cameras, river levels, buoys and wind stations
+   events, unusual-for-this-hour history; river cameras, river levels, buoys and wind stations;
+   phone alerts near My places
 10. Polish, mobile layout, Raspberry Pi setup with a systemd service
 
 Ships (AISStream) are skipped: AISStream shuts down on 2026-12-31 and takes no

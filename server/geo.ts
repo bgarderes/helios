@@ -131,3 +131,9 @@ export const areaOutline: Ring = clipPolygon
       const { south, north, west, east } = area.bbox;
       return [[west, south], [east, south], [east, north], [west, north], [west, south]];
     })();
+
+/** Distance in miles; flat-earth, which is plenty within this area. */
+export function miles(lon1: number, lat1: number, lon2: number, lat2: number): number {
+  const r = Math.PI / 180;
+  return 3958.8 * Math.hypot((lon2 - lon1) * r * Math.cos(((lat1 + lat2) / 2) * r), (lat2 - lat1) * r);
+}

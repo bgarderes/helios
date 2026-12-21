@@ -3,7 +3,7 @@
  * source never affects the others. On failure the last good data stays
  * on screen and the status turns "failed" with the last good time.
  *
- * Sources only poll while at least one browser is connected.
+ * Sources poll only while a browser is connected or phone alerts need them.
  */
 import type { FastifyBaseLogger } from 'fastify';
 

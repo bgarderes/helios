@@ -37,6 +37,7 @@ import { buoysSource } from './sources/buoys.ts';
 import { windSource } from './sources/wind.ts';
 import { registerCameraProxy } from './cameras-proxy.ts';
 import { registerPlaces } from './places.ts';
+import { Notifier } from './notify/index.ts';
 import { baselines, pruneHistory, record } from './history.ts';
 import { areaClipActive, areaOutline } from './geo.ts';
 
@@ -246,6 +247,7 @@ function broadcast(message: unknown): void {
 /** Every source reports through here: on to the browsers, and a few totals into the history. */
 function onLayer(m: LayerMessage): void {
   broadcast(m);
+  if (m.data) notifier.changed(m.id);
   // Partial results would look like a quiet hour, so they are left out.
   if (m.status.state !== 'ok' || m.status.note || (m.id !== 'incidents' && m.id !== 'outages')) return;
   const features = (sources.find((s) => s.id === m.id)?.data?.features ?? []) as { properties: { kind: string; customers?: number | null } }[];
@@ -283,17 +285,30 @@ const sources: PolledSource[] = [
   new PolledSource({ id: 'wind', ...windSource(config.userAgentPlain, app.log) }, onLayer, app.log),
 ];
 
+const notifier = new Notifier(sources, app.log);
+notifier.register(app);
+
 // Poll only while someone is watching; keep going for a minute after the
 // last browser leaves so a page reload does not restart everything.
+// Feeds that phone alerts rely on keep running.
 let idleTimer: NodeJS.Timeout | undefined;
+let watching = false;
+function syncSources() {
+  for (const s of sources) {
+    if (watching || notifier.needs(s.id)) s.start();
+    else s.stop();
+  }
+}
+notifier.onChange = syncSources;
 function onClientsChanged() {
+  clearTimeout(idleTimer);
   if (clients.size > 0) {
-    clearTimeout(idleTimer);
-    for (const s of sources) s.start();
+    watching = true;
+    syncSources();
   } else {
-    clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (clients.size === 0) for (const s of sources) s.stop();
+      watching = false;
+      syncSources();
     }, 60_000);
   }
 }
@@ -346,6 +361,7 @@ async function shutdown() {
   clearInterval(heartbeat);
   clearInterval(sampler);
   clearInterval(housekeeping);
+  notifier.stop();
   for (const s of sources) s.stop();
   await app.close();
   db.close();
@@ -356,6 +372,7 @@ process.on('SIGTERM', shutdown);
 
 try {
   await app.listen({ host: config.host, port: config.port });
+  syncSources();
 } catch (err) {
   if ((err as NodeJS.ErrnoException).code === 'EADDRINUSE') {
     console.error(
@@ -363,6 +380,7 @@ try {
         `(check your other terminals and stop it with Ctrl+C), or set PORT in .env.\n`,
     );
     for (const s of sources) s.stop();
+    notifier.stop();
     db.close();
     process.exit(1);
   }

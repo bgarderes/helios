@@ -11,6 +11,7 @@ import { LayerPanel, type LayerId, type LayerStatus } from './ui/layers';
 import { Drawer, detailTable } from './ui/drawer';
 import { NowList } from './ui/now';
 import { Places } from './ui/places';
+import { PhoneAlerts } from './ui/notify';
 import { camerasSection, eventRow, gaugeSection, relatedSection } from './ui/nearby';
 import { collectEvents, eventsNear, fmtMiles, nearest, PLACE_RADIUS_MI, rankNow, type Baseline, type Data, type LonLat, type MapEvent, type Place } from './insights';
 import { el, type DataLayer, type FC } from './layers/base';
@@ -336,6 +337,16 @@ async function main() {
     drawer.open('My places', title, body);
   };
   places.onClosed = () => drawer.close();
+  const phoneAlerts = new PhoneAlerts(() => places.list);
+  phoneAlerts.onShow = (body) => {
+    setTrail(() => void phoneAlerts.show(), false);
+    selected?.select(null);
+    selected = null;
+    internet.open = false;
+    drawer.open('My places', 'Phone alerts', body);
+    $('panel').classList.remove('panel--open');
+    $('panel-toggle').setAttribute('aria-expanded', 'false');
+  };
 
   const showInternet = () => {
     const { kind, title, body } = internet.describe();

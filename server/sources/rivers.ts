@@ -39,6 +39,8 @@ export interface Gauge {
   flood: Flood | null;
   /** Above flood stage for two days without a break: almost always a faulty sensor on these short creeks. */
   doubtful: boolean;
+  /** Flooding that could not be checked for a faulty sensor yet: shown on the map, but too early for a phone alert. */
+  unchecked?: boolean;
   time: number;
   /** NOAA and USGS ids, for links. */
   lid: string | null;
@@ -209,6 +211,9 @@ export function mergeGauges(noaa: Gauge[], usgs: UsgsSite[], info: Map<string, S
   return out;
 }
 
+/** How long a flood waits for its sensor check before it counts anyway. */
+const UNCHECKED_MS = 30 * 60_000;
+
 /** What the history route may serve: the gauges on the map now. */
 const known = new Map<string, { lid: string | null; usgs: string | null; code: string; series: string | null }>();
 
@@ -217,6 +222,8 @@ export function riversSource(userAgent: string, log: FastifyBaseLogger): Omit<So
   const NAMES = 'usgs-gauge-names';
   const info = new Map<string, SiteInfo>(Object.entries(loadCache<Record<string, SiteInfo>>(NAMES, 90 * 24 * HOUR_MS)?.value ?? {}));
   const doubts = new Map<string, { at: number; doubtful: boolean }>();
+  /** When the check of a gauge first failed. */
+  const failing = new Map<string, number>();
   let noaa: Gauge[] | null = null;
   let usgs: UsgsSite[] | null = null;
 
@@ -231,17 +238,22 @@ export function riversSource(userAgent: string, log: FastifyBaseLogger): Omit<So
     saveCache(NAMES, Object.fromEntries(info));
   }
 
-  async function isDoubtful(lid: string, now: number, signal: AbortSignal): Promise<boolean> {
+  async function checkFlood(lid: string, now: number, signal: AbortSignal): Promise<Pick<Gauge, 'doubtful' | 'unchecked'>> {
     const seen = doubts.get(lid);
-    if (seen && now - seen.at < HOUR_MS) return seen.doubtful;
+    if (seen && now - seen.at < HOUR_MS) return { doubtful: seen.doubtful };
     try {
       const [stages, points] = await Promise.all([nwpsStages(lid, { signal, headers }), nwpsHistory(lid, now - 48 * HOUR_MS, { signal, headers })]);
       const doubtful = alwaysAbove(points, stages, now);
       doubts.set(lid, { at: now, doubtful });
-      return doubtful;
+      failing.delete(lid);
+      return { doubtful };
     } catch (err) {
       log.warn({ source: 'rivers', gauge: lid, err: String(err) }, 'flood reading not checked');
-      return seen?.doubtful ?? false; // when in doubt, show the flood
+      if (seen) return { doubtful: seen.doubtful };
+      // Never checked: show the flood, and after half an hour of trying stop holding it back.
+      const since = failing.get(lid) ?? now;
+      failing.set(lid, since);
+      return { doubtful: false, ...(now - since < UNCHECKED_MS ? { unchecked: true } : {}) };
     }
   }
 
@@ -271,7 +283,7 @@ export function riversSource(userAgent: string, log: FastifyBaseLogger): Omit<So
 
       const gauges = mergeGauges(noaa, usgs, info);
       const high = gauges.filter((g) => g.flood && g.flood !== 'none');
-      for (const g of high) g.doubtful = await isDoubtful(g.lid!, now, signal);
+      for (const g of high) Object.assign(g, await checkFlood(g.lid!, now, signal));
 
       known.clear();
       const bySite = new Map(usgs.map((s) => [s.id, s]));
