@@ -2,8 +2,12 @@ import type { GeoJSONSource, Map as MlMap } from 'maplibre-gl';
 import type { LonLat, Place } from '../insights';
 import { el } from '../layers/base';
 import { ensureIcon } from '../layers/icons';
+import { paintTheme } from '../layers/theme';
+import { tile, type Glyph } from './glyphs';
 
-const COLOR = '#ffffff';
+const COLOR = '#1769c2';
+const GLYPH: Record<Place['kind'], Glyph> = { home: 'home', work: 'work', other: 'star' };
+export const placeIcon = (p: Place) => ({ glyph: GLYPH[p.kind], color: COLOR });
 const KINDS: [Place['kind'], string][] = [
   ['home', 'Home'],
   ['work', 'Work'],
@@ -18,6 +22,7 @@ export class Places {
   private hint = document.getElementById('pick-hint')!;
   private picked: ((at: LonLat) => void) | null = null;
   private counts = new Map<number, number>();
+  private aqi = new Map<number, number>();
 
   onOpen?: (p: Place) => void;
   onChange?: () => void;
@@ -27,7 +32,7 @@ export class Places {
 
   constructor(map: MlMap) {
     this.map = map;
-    document.getElementById('places-add')!.addEventListener('click', () => this.pick('Click the map where the new place is', (at) => this.form(at)));
+    document.getElementById('places-add')!.addEventListener('click', () => this.pick('Choose the spot on the map', (at) => this.form(at)));
     document.getElementById('pick-cancel')!.addEventListener('click', () => this.cancelPick());
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.cancelPick();
@@ -37,7 +42,7 @@ export class Places {
   }
 
   private addToMap(): void {
-    const icon = (k: Place['kind']) => ensureIcon(this.map, 'round', COLOR, k === 'home' ? 'home' : k === 'work' ? 'work' : 'star');
+    const icon = (k: Place['kind']) => ensureIcon(this.map, GLYPH[k], COLOR);
     const [home, work, other] = [icon('home'), icon('work'), icon('other')];
     this.map.addSource('places', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     this.map.addLayer({
@@ -52,11 +57,12 @@ export class Places {
         'text-font': ['Noto Sans Bold'],
         'text-size': 11.5,
         'text-anchor': 'top',
-        'text-offset': [0, 1.1],
+        'text-offset': [0, 1.4],
         'text-optional': true,
       },
-      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(4,7,10,0.9)', 'text-halo-width': 1.5 },
+      paint: { 'text-color': '#3a3a3c', 'text-halo-color': '#f8f6f1', 'text-halo-width': 1.5 },
     });
+    paintTheme(this.map);
     this.draw();
   }
 
@@ -67,9 +73,10 @@ export class Places {
     });
   }
 
-  /** Number of events around each place, for the menu. */
-  setCounts(counts: Map<number, number>): void {
+  /** Number of events around each place and its air quality index, for the menu. */
+  setCounts(counts: Map<number, number>, aqi: Map<number, number>): void {
     this.counts = counts;
+    this.aqi = aqi;
     this.render();
   }
 
@@ -77,7 +84,9 @@ export class Places {
     this.ul.replaceChildren(
       ...this.list.map((p) => {
         const n = this.counts.get(p.id);
-        const b = el('button', { type: 'button', class: 'place' }, el('span', { class: 'place__name' }, p.name), el('span', { class: 'mono place__count' }, n === undefined ? '' : `${n} nearby`));
+        const aqi = this.aqi.get(p.id);
+        const note = [n === undefined ? '' : `${n} nearby`, aqi === undefined ? '' : `air quality ${aqi}`].filter(Boolean).join(', ');
+        const b = el('button', { type: 'button', class: 'place' }, tile(GLYPH[p.kind], COLOR), el('span', { class: 'place__name' }, p.name), el('span', { class: 'place__count' }, note));
         b.addEventListener('click', () => this.onOpen?.(p));
         return el('li', {}, b);
       }),
@@ -150,7 +159,7 @@ export class Places {
       el('label', { class: 'field' }, 'Type', kind),
       el('label', { class: 'field' }, 'Address (optional)', address),
       error,
-      el('button', { type: 'submit', class: 'cam__btn' }, 'Save place'),
+      el('button', { type: 'submit', class: 'btn btn--main' }, 'Save place'),
       el('p', { class: 'drawer__note' }, 'Saved on this computer only. The address is a note for you and is never looked up online.'),
     );
     f.addEventListener('submit', async (e) => {
@@ -174,7 +183,7 @@ export class Places {
   actions(p: Place): HTMLElement {
     const error = el('p', { class: 'field__error', role: 'alert' });
     const button = (text: string, run: (b: HTMLButtonElement) => void) => {
-      const b = el('button', { type: 'button', class: 'cam__btn' }, text);
+      const b = el('button', { type: 'button', class: 'btn' }, text);
       b.addEventListener('click', () => run(b));
       return b;
     };
@@ -186,7 +195,7 @@ export class Places {
         'div',
         { class: 'cam__actions place__actions' },
         button('Move', () =>
-          this.pick(`Click the map where ${p.name} is`, async ([lon, lat]) => {
+          this.pick(`Choose the spot for ${p.name}`, async ([lon, lat]) => {
             const err = await this.call('PUT', `/${p.id}`, this.body({ ...p, lon, lat }));
             const moved = this.list.find((x) => x.id === p.id);
             if (err) error.textContent = err;

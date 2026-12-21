@@ -3,10 +3,10 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, fmtPacific } from './base';
 
 export const SEVERITY_COLORS: [string, string][] = [
-  ['Extreme', '#ff2d55'],
-  ['Severe', '#ff8c1a'],
-  ['Moderate', '#f5d000'],
-  ['Minor', '#4fb3ff'],
+  ['Extreme', '#d6174a'],
+  ['Severe', '#e06c00'],
+  ['Moderate', '#c79a00'],
+  ['Minor', '#2f86d6'],
   ['Unknown', '#9aa5ab'],
 ];
 
@@ -18,6 +18,9 @@ const severityColor = [
 ] as unknown as ExpressionSpecification;
 
 const isSelected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
+
+/** The weather service breaks its lines at 66 characters; join them, but keep paragraphs and lists. */
+const reflow = (s: string) => s.replace(/([^\n])\n(?=[^\s*•.-])/g, '$1 ');
 
 export class AlertsLayer extends DataLayer {
   readonly id = 'alerts' as const;
@@ -35,7 +38,7 @@ export class AlertsLayer extends DataLayer {
         layout: { 'fill-sort-key': ['get', 'severityRank'] },
         paint: {
           'fill-color': severityColor,
-          'fill-opacity': ['case', isSelected, 0.32, 0.14],
+          'fill-opacity': ['case', isSelected, 0.32, 0.12],
         },
       },
       beforeId,
@@ -47,9 +50,9 @@ export class AlertsLayer extends DataLayer {
         source: this.id,
         layout: { 'line-sort-key': ['get', 'severityRank'], 'line-join': 'round' },
         paint: {
-          // Selected: white outline, so it stands out even where alerts overlap.
-          'line-color': ['case', isSelected, '#ffffff', severityColor],
-          'line-opacity': ['case', isSelected, 0.95, 0.55],
+          // Selected: blue outline, so it stands out even where alerts overlap.
+          'line-color': ['case', isSelected, '#0a84ff', severityColor],
+          'line-opacity': ['case', isSelected, 0.95, 0.7],
           'line-width': ['case', isSelected, 2.2, 1],
         },
       },
@@ -81,9 +84,9 @@ export class AlertsLayer extends DataLayer {
         ]),
       );
       if (p.headline) section.append(el('p', { class: 'alert-item__headline' }, String(p.headline)));
-      if (p.description) section.append(el('pre', { class: 'alert-item__text' }, String(p.description)));
+      if (p.description) section.append(el('pre', { class: 'alert-item__text' }, reflow(String(p.description))));
       if (p.instruction)
-        section.append(el('h4', {}, 'What to do'), el('pre', { class: 'alert-item__text' }, String(p.instruction)));
+        section.append(el('h4', {}, 'What to do'), el('pre', { class: 'alert-item__text' }, reflow(String(p.instruction))));
       body.append(section);
     }
     const first = alerts[0];

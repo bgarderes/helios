@@ -3,7 +3,7 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description } from './base';
 
 const isSelected: ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false];
-const strokeColor: ExpressionSpecification = ['case', isSelected, '#ffffff', 'rgba(0,0,0,0.75)'];
+const strokeColor: ExpressionSpecification = ['case', isSelected, '#0a84ff', '#ffffff'];
 
 function updated(t: unknown): [string, string] | null {
   const n = Number(t);
@@ -16,9 +16,9 @@ function pushIf(rows: [string, string][], label: string, value: unknown) {
 
 // ---------------------------------------------------------------- buses
 
-const BUS_METRO = '#f28b2c';
-const BUS_RAPID = '#e2392b';
-const BUS_MTS = '#ffcf5c';
+const BUS_METRO = '#e0700a';
+const BUS_RAPID = '#d92d20';
+const BUS_MTS = '#c79a00';
 
 export const BUS_LEGEND: [string, string][] = [
   ['Metro bus', BUS_METRO],
@@ -50,7 +50,7 @@ export class BusesLayer extends DataLayer {
             BUS_METRO,
           ],
           'circle-stroke-color': strokeColor,
-          'circle-stroke-width': ['case', isSelected, 2.5, 0.75],
+          'circle-stroke-width': ['case', isSelected, 2.5, 1],
         },
       },
       beforeId,
@@ -119,7 +119,7 @@ export class RailLayer extends DataLayer {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 12, 6, 15, 8],
           'circle-color': ['coalesce', ['get', 'color'], RAIL_UNKNOWN],
           'circle-opacity': ['case', ['get', 'noLine'], 0.7, 1],
-          'circle-stroke-color': ['case', isSelected, '#ffffff', 'rgba(255,255,255,0.85)'],
+          'circle-stroke-color': ['case', isSelected, '#0a84ff', '#ffffff'],
           'circle-stroke-width': ['case', isSelected, 3, 1.25],
         },
       },
@@ -164,11 +164,11 @@ export class RailLayer extends DataLayer {
 
 // ---------------------------------------------------------------- trains
 
-const AMTRAK = '#4da3ff';
+const AMTRAK = '#1d6fe0';
 
 export const TRAIN_LEGEND: [string, string][] = [
   ['Amtrak', AMTRAK],
-  ['Metrolink (key)', '#2fb6c9'],
+  ['Metrolink (key)', '#1593a5'],
 ];
 
 export class TrainsLayer extends DataLayer {
@@ -187,7 +187,7 @@ export class TrainsLayer extends DataLayer {
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 5, 12, 8],
           'circle-color': ['coalesce', ['get', 'lineColor'], AMTRAK],
-          'circle-stroke-color': '#ffffff',
+          'circle-stroke-color': strokeColor,
           'circle-stroke-width': ['case', isSelected, 3.5, 1.75],
         },
       },

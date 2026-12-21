@@ -5,7 +5,7 @@ const BACKEND = `127.0.0.1:${process.env.PORT || 8787}`;
 
 /** In dev, serve /login like the backend does in production. */
 const cleanUrls: Plugin = {
-  name: 'basinwatch-clean-urls',
+  name: 'helios-clean-urls',
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
       if (req.url === '/login' || req.url?.startsWith('/login?')) req.url = '/login.html';

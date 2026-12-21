@@ -1,9 +1,12 @@
 import type { Baseline, NowItem } from '../insights';
 import { el } from '../layers/base';
+import { tile, type Glyph } from './glyphs';
 import { GROUPS, type LayerId } from './layers';
 
-const COLOR = new Map<LayerId, string>(GROUPS.flatMap((g) => g.layers.map((l): [LayerId, string] => [l.id, l.color])));
-export const layerColor = (id: LayerId) => COLOR.get(id) ?? '#8aa5ab';
+const ICON = new Map<LayerId, { glyph: Glyph; color: string }>(GROUPS.flatMap((g) => g.layers.map((l): [LayerId, { glyph: Glyph; color: string }] => [l.id, { glyph: l.glyph, color: l.color }])));
+export const layerIcon = (id: LayerId) => ICON.get(id)!;
+/** The layer's icon tile, for list rows. */
+export const layerTile = (id: LayerId) => tile(layerIcon(id).glyph, layerIcon(id).color);
 
 const SHORT = 5;
 
@@ -41,8 +44,9 @@ export class NowList {
         const b = el(
           'button',
           { type: 'button', class: 'event', 'data-key': i.key },
-          el('span', { class: 'event__dot', style: `--c:${layerColor(i.layer)}` }),
-          el('span', { class: 'event__text' }, el('b', {}, i.title), el('span', {}, i.sub), i.near ? el('span', { class: 'event__near' }, i.near) : null),
+          layerTile(i.layer),
+          el('span', { class: 'event__text' }, el('b', {}, i.title), el('span', {}, i.sub)),
+          i.near ? el('span', { class: 'event__near' }, i.near) : null,
         );
         b.addEventListener('click', () => this.onPick(i));
         return el('li', {}, b);

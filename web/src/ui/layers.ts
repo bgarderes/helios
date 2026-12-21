@@ -1,9 +1,12 @@
+import { tile, type Glyph } from './glyphs';
+
 export type LayerId = 'flights' | 'cameras' | 'quakes' | 'fires' | 'alerts' | 'incidents' | 'closures' | 'traffic' | 'buses' | 'rail' | 'trains' | 'outages' | 'internet' | 'smoke' | 'air' | 'calfire' | 'webcams' | 'rivers' | 'buoys' | 'wind';
 export type SourceState = 'pending' | 'ok' | 'failed' | 'nokey' | 'off';
 
 export interface LayerDef {
   id: LayerId;
   label: string;
+  glyph: Glyph;
   color: string;
   /** The layer has no countable features (map tiles). */
   noCount?: boolean;
@@ -15,61 +18,73 @@ export interface LayerDef {
   hint?: string;
 }
 
-export const GROUPS: { id: string; label: string; layers: LayerDef[] }[] = [
+export const GROUPS: { id: string; label: string; glyph: Glyph; color: string; layers: LayerDef[] }[] = [
   {
     id: 'roads',
     label: 'Roads',
+    glyph: 'cone',
+    color: '#c2410c',
     layers: [
-      { id: 'traffic', label: 'Traffic speeds', color: '#36d27e', noCount: true },
-      { id: 'incidents', label: 'CHP incidents', color: '#ff9f43', hint: 'Minor ones appear as you zoom in.' },
-      { id: 'closures', label: 'Closures and chains', color: '#ff5f56' },
+      { id: 'traffic', label: 'Traffic speeds', glyph: 'speed', color: '#248a3d', noCount: true },
+      { id: 'incidents', label: 'CHP incidents', glyph: 'car', color: '#c2410c', hint: 'Minor ones appear as you zoom in.' },
+      { id: 'closures', label: 'Closures and chains', glyph: 'cone', color: '#b42318' },
     ],
   },
   {
     id: 'transit',
     label: 'Transit and air',
+    glyph: 'train',
+    color: '#1769c2',
     layers: [
-      { id: 'flights', label: 'Flights', color: '#7cc8ff' },
-      { id: 'trains', label: 'Trains', color: '#4da3ff' },
-      { id: 'rail', label: 'Metro rail and trolley', color: '#e56db1' },
-      { id: 'buses', label: 'Buses', color: '#f28b2c', minZoom: 10 },
+      { id: 'flights', label: 'Flights', glyph: 'plane', color: '#1769c2' },
+      { id: 'trains', label: 'Trains', glyph: 'train', color: '#1d6fe0' },
+      { id: 'rail', label: 'Metro rail and trolley', glyph: 'train', color: '#b83280' },
+      { id: 'buses', label: 'Buses', glyph: 'bus', color: '#b45309', minZoom: 10 },
     ],
   },
   {
     id: 'hazards',
     label: 'Hazards',
+    glyph: 'flame',
+    color: '#c4122f',
     layers: [
-      { id: 'quakes', label: 'Earthquakes', color: '#ffd166', hint: 'Below M2.5 they appear as you zoom in.' },
-      { id: 'calfire', label: 'CAL FIRE incidents', color: '#ff3df0' },
-      { id: 'fires', label: 'Satellite heat', color: '#ff7a45', hint: 'Fixed heat sources appear as you zoom in.' },
-      { id: 'smoke', label: 'Smoke plumes', color: '#b89f86' },
-      { id: 'air', label: 'Air quality (PM2.5)', color: '#00e400' },
-      { id: 'alerts', label: 'Weather alerts', color: '#ff5d8f' },
+      { id: 'quakes', label: 'Earthquakes', glyph: 'quake', color: '#7a3fb8', hint: 'Below M2.5 they appear as you zoom in.' },
+      { id: 'calfire', label: 'CAL FIRE incidents', glyph: 'flame', color: '#c4122f' },
+      { id: 'fires', label: 'Satellite heat', glyph: 'flame', color: '#d9480f', hint: 'Fixed heat sources appear as you zoom in.' },
+      { id: 'smoke', label: 'Smoke plumes', glyph: 'smoke', color: '#7a6652' },
+      { id: 'air', label: 'Air quality (PM2.5)', glyph: 'leaf', color: '#3b7d23' },
+      { id: 'alerts', label: 'Weather alerts', glyph: 'alert', color: '#b54708' },
     ],
   },
   {
     id: 'water',
     label: 'Wind, rivers and sea',
+    glyph: 'wave',
+    color: '#0b7285',
     layers: [
-      { id: 'wind', label: 'Wind stations', color: '#8fe0c0', hint: 'Colored by gust. More stations appear as you zoom in.' },
-      { id: 'rivers', label: 'River levels', color: '#5aa9ff', hint: 'Gauges below flood stage appear as you zoom in.' },
-      { id: 'buoys', label: 'Buoys and coast', color: '#4fb0ff', hint: 'The number is the wave height in feet.' },
+      { id: 'wind', label: 'Wind stations', glyph: 'wind', color: '#0f766e', hint: 'Colored by gust. More stations appear as you zoom in.' },
+      { id: 'rivers', label: 'River levels', glyph: 'wave', color: '#0b7285', hint: 'Gauges below flood stage appear as you zoom in.' },
+      { id: 'buoys', label: 'Buoys and coast', glyph: 'buoy', color: '#2563a8', hint: 'The number is the wave height in feet.' },
     ],
   },
   {
     id: 'utilities',
     label: 'Utilities',
+    glyph: 'bolt',
+    color: '#8a6100',
     layers: [
-      { id: 'outages', label: 'Power and water', color: '#ffe14d', hint: 'Outages under 100 customers appear as you zoom in.' },
-      { id: 'internet', label: 'Internet health', color: '#9be37a', noMap: true },
+      { id: 'outages', label: 'Power and water', glyph: 'bolt', color: '#8a6100', hint: 'Outages under 100 customers appear as you zoom in.' },
+      { id: 'internet', label: 'Internet health', glyph: 'net', color: '#4d7c0f', noMap: true },
     ],
   },
   {
     id: 'cameras',
     label: 'Cameras',
+    glyph: 'camera',
+    color: '#5e5ce6',
     layers: [
-      { id: 'cameras', label: 'Traffic cameras', color: '#c7a6ff', minZoom: 8 },
-      { id: 'webcams', label: 'Web and river cameras', color: '#3fd6c0', minZoom: 8 },
+      { id: 'cameras', label: 'Traffic cameras', glyph: 'camera', color: '#5e5ce6', minZoom: 8 },
+      { id: 'webcams', label: 'Web and river cameras', glyph: 'video', color: '#0e7c86', minZoom: 8 },
     ],
   },
 ];
@@ -140,6 +155,8 @@ export class LayerPanel {
   private enabled: Set<LayerId>;
   private zoom = 0;
   private onToggle: (id: LayerId, on: boolean) => void;
+  /** Called when problems() may have changed. */
+  onStatus?: () => void;
 
   constructor(viewBar: HTMLElement, list: HTMLElement, onToggle: (id: LayerId, on: boolean) => void) {
     this.onToggle = onToggle;
@@ -147,7 +164,7 @@ export class LayerPanel {
     this.enabled = new Set(saved.layers ?? VIEWS[0].layers);
 
     for (const v of VIEWS) {
-      const b = make('button', 'view', v.label);
+      const b = make('button', 'seg__btn', v.label);
       b.type = 'button';
       b.addEventListener('click', () => this.apply(v.layers));
       viewBar.append(b);
@@ -160,8 +177,8 @@ export class LayerPanel {
       const head = make('summary', 'group__head');
       const warn = make('span', 'dot dot--warn group__warn');
       warn.setAttribute('role', 'img');
-      const count = make('span', 'group__count mono');
-      head.append(make('span', 'group__label', g.label), warn, count);
+      const count = make('span', 'group__count');
+      head.append(tile(g.glyph, g.color, 'tile--small'), make('span', 'group__label', g.label), warn, count);
       const ul = make('ul', 'layers');
       for (const def of g.layers) ul.append(this.buildRow(def));
       box.append(head, ul);
@@ -177,14 +194,13 @@ export class LayerPanel {
     const li = make('li', def.noMap ? 'layer layer--nomap' : 'layer');
     const main = make('div', 'layer__main');
     const label = make(def.noMap ? 'span' : 'label', 'layer__toggle');
-    const check = make('input', 'layer__check');
+    const check = make('input', 'switch');
     check.type = 'checkbox';
+    check.setAttribute('role', 'switch');
     check.checked = this.enabled.has(def.id);
+    const count = make('span', 'layer__count');
+    label.append(make('span', 'layer__label', def.label), count);
     if (!def.noMap) label.append(check);
-    const swatch = make('span', 'layer__swatch');
-    swatch.style.setProperty('--c', def.color);
-    const count = make('span', 'layer__count mono');
-    label.append(swatch, make('span', 'layer__label', def.label), count);
     check.addEventListener('change', () => this.turn(def.id, check.checked));
 
     const more = make('div', 'layer__more');
@@ -201,7 +217,7 @@ export class LayerPanel {
       more.hidden = !more.hidden;
       arrow.setAttribute('aria-expanded', String(!more.hidden));
     });
-    main.append(label, arrow);
+    main.append(arrow, label);
     const warn = make('p', 'layer__warn');
     li.append(main, warn, more);
     this.rows.set(def.id, { def, li, check, count, warn, more, info, status: { state: 'pending' } });
@@ -247,10 +263,16 @@ export class LayerPanel {
 
   private refresh(): void {
     for (const r of this.rows.values()) this.paint(r);
+    this.onStatus?.();
     for (const v of VIEWS) {
       const on = v.layers.length === this.enabled.size && v.layers.every((id) => this.enabled.has(id));
       this.views.get(v.id)!.setAttribute('aria-pressed', String(on));
     }
+  }
+
+  /** Shown layers whose source is failing or only partly updating. */
+  problems(): number {
+    return [...this.rows.values()].filter((r) => (this.enabled.has(r.def.id) || r.def.noMap) && (r.status.state === 'failed' || (r.status.state === 'ok' && !!r.status.note))).length;
   }
 
   private paint(r: Row): void {
@@ -285,7 +307,7 @@ export class LayerPanel {
       const maps = g.layers.filter((l) => !l.noMap);
       const n = maps.filter((l) => this.enabled.has(l.id)).length;
       const ui = this.groups.get(g.id)!;
-      ui.count.textContent = n ? `${n} of ${maps.length} on` : 'Off';
+      ui.count.textContent = n ? `${n} on` : 'Off';
       const bad = g.layers.filter((l) => {
         const st = this.rows.get(l.id)?.status;
         return (this.enabled.has(l.id) || l.noMap) && (st?.state === 'failed' || (st?.state === 'ok' && !!st.note));
@@ -318,7 +340,7 @@ export class LayerPanel {
     btn.type = 'button';
     btn.disabled = true; // until the first data arrives
     btn.addEventListener('click', onClick);
-    this.rows.get(id)?.li.querySelector('.layer__arrow')!.before(btn);
+    this.rows.get(id)?.li.querySelector('.layer__main')!.append(btn);
   }
 
   enableAction(id: LayerId): void {
@@ -332,5 +354,6 @@ export class LayerPanel {
     if (!r) return;
     r.status = s;
     this.paint(r);
+    this.onStatus?.();
   }
 }

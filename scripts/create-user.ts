@@ -1,5 +1,5 @@
 /**
- * Creates the single BASINWATCH account, or resets its password.
+ * Creates the single Helios account, or resets its password.
  *
  *   npm run create-user            create the account (refuses if one exists)
  *   npm run create-user -- --reset change the password of the existing account
@@ -75,7 +75,7 @@ const existing = db.prepare('SELECT id, username FROM users').all() as { id: num
 
 if (existing.length > 0 && !reset) {
   fail(
-    `An account already exists ("${existing[0].username}"). BASINWATCH has a single account.\n` +
+    `An account already exists ("${existing[0].username}"). Helios has a single account.\n` +
       '  To change its password: npm run create-user -- --reset',
   );
 }

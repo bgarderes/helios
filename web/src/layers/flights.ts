@@ -5,10 +5,10 @@ import { DataLayer, el, fmtAgo, type Description } from './base';
 /** Altitude bands (feet) and colors; shared with the panel legend. */
 export const FLIGHT_ALT_BANDS: [string, string][] = [
   ['Ground', '#6f7d84'],
-  ['< 5k ft', '#a6f4e2'],
-  ['< 15k ft', '#5fd3ff'],
-  ['< 30k ft', '#4b8dff'],
-  ['30k ft +', '#e4ebff'],
+  ['< 5k ft', '#0f9e86'],
+  ['< 15k ft', '#1590c7'],
+  ['< 30k ft', '#2f62d9'],
+  ['30k ft +', '#6b3fd4'],
 ];
 const EMERGENCY = '#ff3b5c';
 const EMERGENCY_SQUAWKS = ['7500', '7600', '7700'];
@@ -136,10 +136,10 @@ export class FlightsLayer extends DataLayer {
         'icon-halo-color': [
           'case',
           ['boolean', ['feature-state', 'selected'], false],
-          '#ffffff',
+          '#0a84ff',
           ['in', ['get', 'squawk'], ['literal', EMERGENCY_SQUAWKS]],
           'rgba(255,59,92,0.6)',
-          'rgba(0,0,0,0.75)',
+          '#ffffff',
         ],
         'icon-halo-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1.2],
       },

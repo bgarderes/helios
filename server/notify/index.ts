@@ -314,7 +314,7 @@ export class Notifier {
       this.lastTest = Date.now();
       const { urgent } = req.body as { urgent: boolean };
       try {
-        await this.post(urgent ? 'Urgent test from BASINWATCH' : 'Test from BASINWATCH', urgent ? 'Urgent alerts look and sound like this.' : 'Alerts near your places will look like this.', urgent, true);
+        await this.post(urgent ? 'Urgent test from Helios' : 'Test from Helios', urgent ? 'Urgent alerts look and sound like this.' : 'Alerts near your places will look like this.', urgent, true);
       } catch (err) {
         return reply.code(502).send({ error: (err as Error).message });
       }

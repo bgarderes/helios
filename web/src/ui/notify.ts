@@ -34,6 +34,7 @@ export class PhoneAlerts {
   constructor(places: () => Place[]) {
     this.places = places;
     this.button.addEventListener('click', () => void this.show());
+    document.getElementById('notify-bell')!.addEventListener('click', () => void this.show());
     void this.load();
   }
 
@@ -87,10 +88,10 @@ export class PhoneAlerts {
   }
 
   private check(id: string, label: string, note: string, on: boolean, change: (on: boolean) => void): HTMLElement {
-    const box = el('input', { type: 'checkbox', class: 'layer__check', id: `notify-${id}` });
+    const box = el('input', { type: 'checkbox', role: 'switch', class: 'switch', id: `notify-${id}` });
     box.checked = on;
     box.addEventListener('change', () => change(box.checked));
-    return el('label', { class: 'notify__row' }, box, el('span', {}, el('b', {}, label), note ? el('span', {}, note) : null));
+    return el('label', { class: 'notify__row' }, el('span', {}, el('b', {}, label), note ? el('span', {}, note) : null), box);
   }
 
   private hours(label: string, value: number, change: (h: number) => void): HTMLElement {
@@ -101,7 +102,7 @@ export class PhoneAlerts {
   }
 
   private test(label: string, urgent: boolean): HTMLElement {
-    const b = el('button', { type: 'button', class: 'cam__btn' }, label);
+    const b = el('button', { type: 'button', class: 'btn' }, label);
     b.disabled = this.state?.problem !== null;
     b.addEventListener('click', async () => {
       b.disabled = true;

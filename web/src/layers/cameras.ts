@@ -2,8 +2,8 @@ import type { GeoJSONSource, Map as MlMap, MapGeoJSONFeature } from 'maplibre-gl
 import { detailTable } from '../ui/drawer';
 import { DataLayer, el, type Description } from './base';
 
-const COLOR_VIDEO = '#c7a6ff';
-const COLOR_STILL = '#8a7fa6';
+const COLOR_VIDEO = '#5e5ce6';
+const COLOR_STILL = '#8583a0';
 
 /** Legend entries for the panel. */
 export const CAMERA_LEGEND: [string, string][] = [
@@ -64,8 +64,8 @@ export class CamerasLayer extends DataLayer {
         filter: ['has', 'point_count'],
         paint: {
           'circle-color': COLOR_VIDEO,
-          'circle-opacity': 0.28,
-          'circle-stroke-color': COLOR_VIDEO,
+          'circle-opacity': 0.9,
+          'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.25,
           'circle-stroke-opacity': 0.85,
           'circle-radius': ['step', ['get', 'point_count'], 11, 10, 14, 50, 18, 200, 23],
@@ -83,7 +83,7 @@ export class CamerasLayer extends DataLayer {
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 13, 6],
           'circle-color': ['case', ['!=', ['get', 'video'], ''], COLOR_VIDEO, COLOR_STILL],
-          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.7)'],
+          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1],
         },
       },
@@ -98,11 +98,11 @@ export class CamerasLayer extends DataLayer {
       filter: ['has', 'point_count'],
       layout: {
         'text-field': ['get', 'point_count_abbreviated'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['Noto Sans Bold'],
         'text-size': 11,
         'text-allow-overlap': true,
       },
-      paint: { 'text-color': '#ece6ff', 'text-halo-color': 'rgba(10,6,20,0.8)', 'text-halo-width': 1 },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0)', 'text-halo-width': 1 },
     });
   }
 
@@ -181,12 +181,12 @@ export class CamerasLayer extends DataLayer {
 
     const actions = el('div', { class: 'cam__actions' });
     if (p.video) {
-      const btn = el('button', { type: 'button', class: 'cam__btn' }, '▶ Live video');
+      const btn = el('button', { type: 'button', class: 'btn' }, 'Play live video');
       btn.addEventListener('click', async () => {
         if (video) {
           stopVideo();
           frame.replaceChildren(img);
-          btn.textContent = '▶ Live video';
+          btn.textContent = 'Play live video';
           loadStill();
           return;
         }
@@ -214,7 +214,7 @@ export class CamerasLayer extends DataLayer {
           if (video !== v) return;
           stopVideo();
           frame.replaceChildren(img);
-          btn.textContent = '▶ Live video';
+          btn.textContent = 'Play live video';
           caption.textContent = 'Live stream did not start. The still keeps updating.';
           loadStill();
         };

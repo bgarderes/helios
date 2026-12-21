@@ -1,28 +1,54 @@
-/* BASINWATCH shared palette and type (login + dashboard) */
+/*
+ * Helios look, shared by the sign-in page and the map.
+ * Tokens follow the web track of github.com/dickwu/apple-design-skill (MIT):
+ * translucent panels only for menus and controls, one accent color, system font.
+ */
 :root {
-  --bg: #04070a;
-  --bg-2: #081016;
-  --panel: rgba(9, 18, 24, 0.72);
-  --panel-solid: #0a141b;
-  --line: rgba(120, 220, 230, 0.14);
-  --line-strong: rgba(120, 220, 230, 0.32);
-  --text: #d3e9ec;
-  --text-dim: #8aa5ab;
-  --text-faint: #56707a;
-  --accent: #2fe0d8;
-  --accent-rgb: 47, 224, 216;
-  --accent-2: #17a99f;
-  --ok: #2fe0d8;
-  --warn: #ffb547;
-  --bad: #ff5468;
-  --off: #46606a;
-
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
-  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-
-  --radius: 6px;
-  --bar-h: 36px;
-  color-scheme: dark;
+  color-scheme: light dark;
+  --ink: #1c1c1e;
+  --ink-2: #55555b;
+  --glass: rgba(250, 250, 252, 0.86);
+  --edge: rgba(255, 255, 255, 0.75);
+  --hair: rgba(60, 60, 67, 0.18);
+  --fill: rgba(118, 118, 128, 0.14);
+  --fill-2: rgba(118, 118, 128, 0.09);
+  --sel: #ffffff;
+  --solid: #ffffff;
+  --panel-solid: #f7f7f9;
+  --link: #0062ce;
+  --btn: #0071ec;
+  --focus: #0a84ff;
+  --switch-off: #cfcfd5;
+  --ok: #248a3d;
+  --warn: #a34700;
+  --bad: #c4122f;
+  --off: #8e8e93;
+  --land: #f5f2ec;
+  --shadow: 0 10px 34px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI', sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f5f5f7;
+    --ink-2: #b0b0b8;
+    --glass: rgba(36, 37, 41, 0.86);
+    --edge: rgba(255, 255, 255, 0.14);
+    --hair: rgba(235, 235, 245, 0.16);
+    --fill: rgba(118, 118, 128, 0.32);
+    --fill-2: rgba(118, 118, 128, 0.2);
+    --sel: #6a6a70;
+    --solid: #2c2d31;
+    --panel-solid: #242529;
+    --link: #6cb4ff;
+    --btn: #0974df;
+    --focus: #6cb4ff;
+    --switch-off: #58585e;
+    --ok: #2fb350;
+    --warn: #ffb454;
+    --bad: #ff8d85;
+    --land: #212327;
+    --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
 }
 
 *,
@@ -30,113 +56,124 @@
 *::after {
   box-sizing: border-box;
 }
-
 html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
+  background: var(--land);
+  color: var(--ink);
+  font-family: var(--font);
   font-size: 14px;
+  line-height: 1.35;
   -webkit-font-smoothing: antialiased;
 }
-
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
 }
-
+button {
+  cursor: pointer;
+}
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
 :focus-visible {
-  outline: 1.5px solid var(--accent);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
-
 .mono {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+.glass {
+  background: var(--glass);
+  border: 0.5px solid var(--edge);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  backdrop-filter: blur(28px) saturate(1.5);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--panel-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --glass: var(--panel-solid);
+    --edge: var(--ink-2);
+    --hair: var(--ink-2);
+    --ink-2: var(--ink);
+  }
 }
 
-/* thin top status bar shared by both pages */
-.statusbar {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  height: var(--bar-h);
-  padding: 0 14px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  border-bottom: 1px solid var(--line);
-  background: rgba(4, 8, 11, 0.78);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-.statusbar .spacer {
-  flex: 1;
-}
-.statusbar b {
-  color: var(--text);
-  font-weight: 500;
+.logo {
+  display: block;
+  flex: none;
 }
 
 .dot {
   display: inline-block;
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--off);
-  vertical-align: 1px;
-  flex: none;
 }
 .dot--ok {
   background: var(--ok);
-  box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.8);
 }
 .dot--warn {
   background: var(--warn);
-  box-shadow: 0 0 6px rgba(255, 181, 71, 0.7);
 }
 .dot--bad {
   background: var(--bad);
 }
 
-/* radar logo */
-.bw-logo__sweep {
-  transform-origin: 32px 32px;
-  animation: bw-sweep 4s linear infinite;
+/* buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--link);
+  background: var(--fill);
+  border: 0;
+  border-radius: 17px;
 }
-.bw-logo__blip {
-  animation: bw-blip 4s ease-out infinite;
-  animation-delay: 0.5s;
+.btn:hover:not(:disabled) {
+  filter: brightness(0.95);
 }
-.bw-logo__blip--b {
-  animation-delay: 2.6s;
+.btn:disabled {
+  color: var(--ink-2);
+  cursor: default;
+  opacity: 0.6;
 }
-@keyframes bw-sweep {
-  to {
-    transform: rotate(360deg);
-  }
+.btn--main,
+.btn[aria-pressed='true'] {
+  color: #ffffff;
+  background: var(--btn);
 }
-@keyframes bw-blip {
-  0%,
-  100% {
-    opacity: 0.15;
-  }
-  6% {
-    opacity: 1;
-  }
+.linklike {
+  padding: 0;
+  text-align: left;
+  font-weight: 500;
+  color: var(--link);
+  background: none;
+  border: 0;
+}
+.linklike:hover {
+  text-decoration: underline;
 }
 
 @media (prefers-reduced-motion: reduce) {

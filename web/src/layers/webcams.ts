@@ -3,12 +3,12 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description } from './base';
 
 const KINDS: Record<string, [string, string]> = {
-  mountain: ['Mountaintop', '#3fd6c0'],
-  ocean: ['Ocean buoy', '#4da3ff'],
-  river: ['River', '#c3e84f'],
-  beach: ['Beach & harbor (key)', '#ffd98a'],
-  airport: ['Airport (key)', '#ff9d6b'],
-  other: ['Other (key)', '#b9c4cc'],
+  mountain: ['Mountaintop', '#0e7c86'],
+  ocean: ['Ocean buoy', '#2f6fde'],
+  river: ['River', '#5b8a00'],
+  beach: ['Beach & harbor (key)', '#b98900'],
+  airport: ['Airport (key)', '#c8582a'],
+  other: ['Other (key)', '#7b8790'],
 };
 const COLOR = KINDS.mountain[1];
 /** River cameras are few, so they get their own source and never vanish into a cluster. */
@@ -84,8 +84,8 @@ export class WebcamsLayer extends DataLayer {
         filter: ['has', 'point_count'],
         paint: {
           'circle-color': COLOR,
-          'circle-opacity': 0.22,
-          'circle-stroke-color': COLOR,
+          'circle-opacity': 0.9,
+          'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.25,
           'circle-stroke-opacity': 0.85,
           'circle-radius': ['step', ['get', 'point_count'], 10, 10, 13, 50, 17],
@@ -103,7 +103,7 @@ export class WebcamsLayer extends DataLayer {
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 4, 13, 7],
         'circle-color': kindColor,
-        'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.75)'],
+        'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
         'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1.25],
       },
     });
@@ -117,11 +117,11 @@ export class WebcamsLayer extends DataLayer {
       filter: ['has', 'point_count'],
       layout: {
         'text-field': ['get', 'point_count_abbreviated'],
-        'text-font': ['Noto Sans Regular'],
+        'text-font': ['Noto Sans Bold'],
         'text-size': 11,
         'text-allow-overlap': true,
       },
-      paint: { 'text-color': '#dffaf5', 'text-halo-color': 'rgba(4,16,14,0.8)', 'text-halo-width': 1 },
+      paint: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0)', 'text-halo-width': 1 },
     });
   }
 
@@ -218,7 +218,7 @@ export class WebcamsLayer extends DataLayer {
     if (all.length > 1) {
       const pick = el('div', { class: 'webcam__pick' });
       for (const c of all) {
-        const b = el('button', { type: 'button', class: 'cam__btn', 'aria-pressed': String(c === cam) }, c.name);
+        const b = el('button', { type: 'button', class: 'btn', 'aria-pressed': String(c === cam) }, c.name);
         b.addEventListener('click', () => show(c));
         pick.append(b);
       }

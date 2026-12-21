@@ -40,8 +40,8 @@ export const config = {
   logLevel: process.env.LOG_LEVEL || 'info',
   /** Sent to public APIs. api.weather.gov asks for a way to contact the operator. */
   /** Sent to api.weather.gov and USGS, which ask for contact details. */
-  userAgent: `BASINWATCH/0.5 (${process.env.NWS_CONTACT || 'personal non-commercial dashboard'})`,
+  userAgent: `Helios/0.5 (${process.env.NWS_CONTACT || 'personal non-commercial dashboard'})`,
   /** Sent to every other provider: no contact details. */
-  userAgentPlain: 'BASINWATCH/0.5 (personal non-commercial dashboard)',
+  userAgentPlain: 'Helios/0.5 (personal non-commercial dashboard)',
   hasNwsContact: Boolean(process.env.NWS_CONTACT),
 };

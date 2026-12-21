@@ -110,20 +110,11 @@ export function addRouteShields(map: MlMap): void {
 
   // The basemap's own number labels: replaced by the shields below.
   map.setLayoutProperty('highway_name_motorway', 'visibility', 'none');
-  // Freeways are black in the dark basemap, like surface streets: tint them so they read as freeways.
-  if (map.getLayer('highway_motorway_inner')) {
-    map.setPaintProperty('highway_motorway_inner', 'line-color', [
-      'interpolate', ['linear'], ['zoom'],
-      5.8, 'hsla(38,30%,60%,0.5)',
-      6, '#3b3224',
-      12, '#4a3e2a',
-    ]);
-  }
 
   // Freeway names along the line when zoomed in ("GOLDEN STATE FREEWAY").
   map.addLayer(
     {
-      id: 'bw-freeway-names',
+      id: 'freeway-names',
       type: 'symbol',
       source: source.source,
       'source-layer': 'transportation_name',
@@ -141,7 +132,7 @@ export function addRouteShields(map: MlMap): void {
         'text-rotation-alignment': 'map',
       },
       paint: {
-        'text-color': '#c9b98a',
+        'text-color': '#5f5f66',
         'text-halo-color': 'rgba(0,0,0,0.9)',
         'text-halo-width': 1.4,
       },

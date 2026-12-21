@@ -4,9 +4,9 @@ import { DataLayer, el, extLink, fmtAgo, fmtPacific, type FC } from './base';
 
 /** Age bands (hours) and their colors; shared with the panel legend. */
 export const QUAKE_AGE_BANDS: [string, string][] = [
-  ['< 1 h', '#ff3b5c'],
-  ['< 24 h', '#ff8a3d'],
-  ['< 3 d', '#ffd166'],
+  ['< 1 h', '#d92d5b'],
+  ['< 24 h', '#d9660a'],
+  ['< 3 d', '#b98900'],
   ['< 7 d', '#7f8f96'],
 ];
 
@@ -79,8 +79,8 @@ export class QuakesLayer extends DataLayer {
         'circle-radius': radius,
         'circle-color': ageColor,
         'circle-opacity': ['step', ['get', 'ageH'], 0.9, 72, 0.55],
-        'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.6)'],
-        'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0.75],
+        'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
+        'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1.25],
       },
     });
   }

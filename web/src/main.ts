@@ -1,4 +1,5 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
+import '@fontsource-variable/inter/wght.css';
 import './styles/base.css';
 import './styles/dashboard.css';
 import * as maplibregl from 'maplibre-gl';
@@ -9,8 +10,8 @@ import { everySecond, formatPacific, formatUtc } from './ui/clock';
 import { connectLink, type LinkStatus } from './ui/link';
 import { LayerPanel, type LayerId, type LayerStatus } from './ui/layers';
 import { Drawer, detailTable } from './ui/drawer';
-import { NowList } from './ui/now';
-import { Places } from './ui/places';
+import { layerIcon, NowList } from './ui/now';
+import { placeIcon, Places } from './ui/places';
 import { PhoneAlerts } from './ui/notify';
 import { camerasSection, eventRow, gaugeSection, relatedSection } from './ui/nearby';
 import { collectEvents, eventsNear, fmtMiles, nearest, PLACE_RADIUS_MI, rankNow, type Baseline, type Data, type LonLat, type MapEvent, type Place } from './insights';
@@ -28,6 +29,7 @@ import { RiversLayer, RIVER_LEGEND } from './layers/rivers';
 import { BuoysLayer, BUOY_LEGEND } from './layers/buoys';
 import { WindLayer, WIND_LEGEND } from './layers/wind';
 import { addRouteShields } from './layers/roads';
+import { followTheme, paintTheme } from './layers/theme';
 import { IncidentsLayer, INCIDENT_LEGEND } from './layers/incidents';
 import { ClosuresLayer, CLOSURE_LEGEND } from './layers/closures';
 import { TrafficLayer, TRAFFIC_LEGEND } from './layers/traffic';
@@ -61,7 +63,7 @@ async function loadConfig(): Promise<AppConfig | null> {
 }
 
 function setupTopBar() {
-  $('brand-logo').innerHTML = logoSvg(22);
+  $('brand-logo').innerHTML = logoSvg(38);
   everySecond((d) => {
     $('clock-utc').textContent = formatUtc(d);
     $('clock-pt').textContent = formatPacific(d);
@@ -72,35 +74,36 @@ function setupTopBar() {
     location.replace('/login');
   });
 
-  const panel = $('panel');
-  const toggle = $('panel-toggle');
-  toggle.addEventListener('click', () => {
-    const open = panel.classList.toggle('panel--open');
-    toggle.setAttribute('aria-expanded', String(open));
-  });
+  $('panel-grab').addEventListener('click', () => lowerSheet(!document.body.classList.contains('sheet-low')));
+}
+
+/** Phone only: shrink the menu sheet to show more map, or bring it back. */
+function lowerSheet(low: boolean) {
+  document.body.classList.toggle('sheet-low', low);
+  $('panel-grab').setAttribute('aria-expanded', String(!low));
 }
 
 const LINK_TEXT: Record<LinkStatus, [string, string]> = {
   connecting: ['Connecting', ''],
-  up: ['Link up', 'dot--ok'],
-  stale: ['Link stale', 'dot--warn'],
-  down: ['Link down', 'dot--bad'],
+  up: ['Live', 'dot--ok'],
+  stale: ['Connection delayed', 'dot--warn'],
+  down: ['Offline, trying again', 'dot--bad'],
 };
 
 function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[]) {
   maplibregl.setWorkerUrl(maplibreWorkerUrl);
-  const pad = { lon: 4, lat: 3 };
+  // On a phone the sheet covers the lower half, so the map must be able to move further south.
+  const pad = { lon: 4, lat: 3, south: window.innerWidth > 760 ? 3 : 12 };
   const map = new maplibregl.Map({
     container: 'map',
-    style: BASEMAP_STYLE,
     bounds: [
       [bbox.west, bbox.south],
       [bbox.east, bbox.north],
     ],
     // Leave room for the layer panel on wide screens.
-    fitBoundsOptions: { padding: window.innerWidth > 760 ? { top: 30, bottom: 30, right: 30, left: 330 } : 20 },
+    fitBoundsOptions: { padding: window.innerWidth > 760 ? { top: 30, bottom: 30, right: 30, left: 390 } : { top: 90, bottom: window.innerHeight * 0.5 + 60, left: 10, right: 10 } },
     maxBounds: [
-      [bbox.west - pad.lon, bbox.south - pad.lat],
+      [bbox.west - pad.lon, bbox.south - pad.south],
       [bbox.east + pad.lon, bbox.north + pad.lat],
     ],
     minZoom: 4,
@@ -112,6 +115,13 @@ function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[])
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
   map.addControl(new maplibregl.ScaleControl({ unit: 'imperial', maxWidth: 110 }), 'bottom-left');
+
+  // On a phone the full credit line would cover what the map moves to; it stays behind the (i) button.
+  if (window.innerWidth <= 760)
+    map.once('movestart', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+  // Recolored before the first tiles show and without fades, so the style's own colors never flash.
+  map.setStyle(BASEMAP_STYLE, { transformStyle: (_old, next) => ({ ...next, transition: { duration: 0, delay: 0 } }) });
+  map.once('style.load', () => followTheme(map));
 
   map.on('load', () => {
     // Outline of the area of interest.
@@ -127,7 +137,7 @@ function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[])
       id: 'aoi-outline',
       type: 'line',
       source: 'aoi',
-      paint: { 'line-color': '#2fe0d8', 'line-opacity': 0.45, 'line-width': 1, 'line-dasharray': [4, 3] },
+      paint: { 'line-color': '#5b7f98', 'line-opacity': 0.6, 'line-width': 1, 'line-dasharray': [4, 3] },
     });
     // Route shields replace the basemap's bare freeway numbers.
     addRouteShields(map);
@@ -139,6 +149,7 @@ function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[])
       point: ids.find((id) => id.startsWith('place_')),
     };
     for (const layer of layers) layer.attach(map, anchors);
+    paintTheme(map);
     document.body.dataset.ready = 'true';
   });
 
@@ -217,7 +228,10 @@ async function main() {
     const now = Date.now();
     events = collectEvents(data, now);
     nowList.set(rankNow(events, places.list, baselines, now), baselines, !data.incidents);
-    places.setCounts(data.incidents ? new Map(places.list.map((p) => [p.id, eventsNear(events, [p.lon, p.lat]).length])) : new Map());
+    places.setCounts(
+      data.incidents ? new Map(places.list.map((p) => [p.id, eventsNear(events, [p.lon, p.lat]).length])) : new Map(),
+      new Map(places.list.flatMap((p): [number, number][] => nearest(data, 'air', [p.lon, p.lat], 25, 1).map((a) => [p.id, Number(a.props.aqi)]))),
+    );
   };
   let insightTimer = 0;
   const insightsSoon = () => {
@@ -251,9 +265,7 @@ async function main() {
 
   const moveTo = (at: LonLat, zoom: number) => {
     const wide = window.innerWidth > 760;
-    map.easeTo({ center: at, zoom: Math.max(map.getZoom(), zoom), offset: wide ? [-30, 0] : [0, -window.innerHeight / 5], duration: 700 });
-    $('panel').classList.remove('panel--open');
-    $('panel-toggle').setAttribute('aria-expanded', 'false');
+    map.easeTo({ center: at, zoom: Math.max(map.getZoom(), zoom), offset: wide ? [0, 0] : [0, -window.innerHeight / 5], duration: 700 });
   };
 
   /** Events get "possibly related" and "nearest cameras" under their own details. */
@@ -276,7 +288,7 @@ async function main() {
     if (layer.id === 'webcams' && found.some((f) => f.properties.kind === 'river') && g.type === 'Point') {
       content = el('div', {}, body, gaugeSection(data, g.coordinates as LonLat, (l, f) => openFeature(l, f, true)));
     }
-    drawer.open(kind, title, content, dispose);
+    drawer.open(kind, title, content, dispose, layerIcon(layer.id));
   };
 
   /** Open a feature from a list: show its layer, move there, open the drawer. */
@@ -291,7 +303,7 @@ async function main() {
       for (const poly of f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [])
         for (const p of poly[0]) b.extend(p as LonLat);
       const wide = window.innerWidth > 760;
-      if (!b.isEmpty()) map.fitBounds(b, { padding: wide ? { top: 60, bottom: 60, left: 340, right: 400 } : 30, maxZoom: 11 });
+      if (!b.isEmpty()) map.fitBounds(b, { padding: wide ? { top: 60, bottom: 60, left: 400, right: 400 } : { top: 90, bottom: window.innerHeight * 0.5 + 60, left: 20, right: 20 }, maxZoom: 11 });
     }
     showFeatures(layer, [f], linked);
   }
@@ -327,7 +339,7 @@ async function main() {
       el('h3', { class: 'drawer__sub' }, 'This place'),
       places.actions(p),
     );
-    drawer.open(p.kind === 'other' ? 'My place' : p.kind === 'home' ? 'My home' : 'My work', p.name, body);
+    drawer.open(p.kind === 'other' ? 'My place' : p.kind === 'home' ? 'My home' : 'My work', p.name, body, undefined, placeIcon(p));
   };
   places.onOpen = (p) => openPlace(p);
   places.onForm = (title, body) => {
@@ -343,14 +355,12 @@ async function main() {
     selected?.select(null);
     selected = null;
     internet.open = false;
-    drawer.open('My places', 'Phone alerts', body);
-    $('panel').classList.remove('panel--open');
-    $('panel-toggle').setAttribute('aria-expanded', 'false');
+    drawer.open('My places', 'Phone alerts', body, undefined, { glyph: 'bell', color: '#c4122f' });
   };
 
   const showInternet = () => {
     const { kind, title, body } = internet.describe();
-    drawer.open(kind, title, body);
+    drawer.open(kind, title, body, undefined, layerIcon('internet'));
     internet.open = true;
   };
   panel.setAction('internet', 'Details', () => {
@@ -400,11 +410,32 @@ async function main() {
     refreshInsights();
   }, 60_000);
 
+  // One line under the name: the link to the server, then the shown sources.
+  let link: LinkStatus = 'connecting';
+  const showStatus = () => {
+    const [text, cls] = LINK_TEXT[link];
+    const bad = link === 'up' ? panel.problems() : 0;
+    const line = bad ? `Live, ${bad} source${bad > 1 ? 's' : ''} delayed` : text;
+    if ($('link-text').textContent !== line) $('link-text').textContent = line;
+    $('link-dot').className = `dot ${bad ? 'dot--warn' : cls}`;
+  };
+  panel.onStatus = showStatus;
+
+  // Phone: the tab bar picks what the sheet shows.
+  const tabs = [...$('tabs').querySelectorAll('button')];
+  for (const t of tabs)
+    t.addEventListener('click', () => {
+      document.body.dataset.tab = t.dataset.tab;
+      for (const x of tabs) x.setAttribute('aria-pressed', String(x === t));
+      $('panel-scroll').scrollTop = 0;
+      lowerSheet(false);
+      drawer.close();
+    });
+
   connectLink(
     (status) => {
-      const [text, cls] = LINK_TEXT[status];
-      $('link-text').textContent = text;
-      $('link-dot').className = `dot ${cls}`;
+      link = status;
+      showStatus();
     },
     (msg) => {
       if (msg.type === 'baselines') {
@@ -425,7 +456,7 @@ async function main() {
           const f = layer.featureById(layer.selectedId);
           if (f) {
             const { kind, title, body, dispose } = layer.describe([f]);
-            drawer.open(kind, title, body, dispose);
+            drawer.open(kind, title, body, dispose, layerIcon(layer.id));
           }
         }
       }
@@ -447,5 +478,5 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
-  document.body.insertAdjacentHTML('beforeend', '<p class="fatal mono">Failed to start. See console.</p>');
+  document.body.insertAdjacentHTML('beforeend', '<p class="fatal">Failed to start. See console.</p>');
 });

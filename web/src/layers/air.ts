@@ -42,7 +42,7 @@ export class AirLayer extends DataLayer {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 7, 5, 9, 11, 12, 13],
           'circle-color': stepped(AQI.map((a) => a[2])),
           'circle-opacity': 0.85,
-          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.7)'],
+          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', 'rgba(0,0,0,0.45)'],
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1],
         },
       },

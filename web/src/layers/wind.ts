@@ -4,11 +4,11 @@ import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description, type FC }
 
 /** [gust or wind below this many mph, label, color] */
 const BANDS: [number, string, string][] = [
-  [10, '< 10 mph', '#7f9aa3'],
-  [25, '10–25 mph', '#8fe0c0'],
-  [40, '25–40 mph', '#ffe14d'],
-  [58, '40–58 mph', '#ff9900'],
-  [Infinity, '58 mph +', '#ff3b5c'],
+  [10, '< 10 mph', '#6b7f87'],
+  [25, '10–25 mph', '#16846b'],
+  [40, '25–40 mph', '#a88200'],
+  [58, '40–58 mph', '#d97000'],
+  [Infinity, '58 mph +', '#d92d5b'],
 ];
 export const WIND_LEGEND: [string, string][] = BANDS.map(([, l, c]) => [l, c]);
 
@@ -90,7 +90,7 @@ export class WindLayer extends DataLayer {
         },
         paint: {
           'icon-color': color,
-          'icon-halo-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.8)'],
+          'icon-halo-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
           'icon-halo-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1.2],
           'text-color': color,
           'text-halo-color': 'rgba(0,0,0,0.85)',

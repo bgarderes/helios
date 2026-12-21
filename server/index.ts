@@ -376,7 +376,7 @@ try {
 } catch (err) {
   if ((err as NodeJS.ErrnoException).code === 'EADDRINUSE') {
     console.error(
-      `\nPort ${config.port} on ${config.host} is already in use. Another BASINWATCH server is probably still running ` +
+      `\nPort ${config.port} on ${config.host} is already in use. Another Helios server is probably still running ` +
         `(check your other terminals and stop it with Ctrl+C), or set PORT in .env.\n`,
     );
     for (const s of sources) s.stop();

@@ -3,9 +3,9 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description, type FC } from './base';
 import { ensureIcon } from './icons';
 
-const COLOR_FULL = '#ff3b3b';
-const COLOR_LANE = '#ff9f1c';
-const COLOR_CHAINS = '#8fd3ff';
+const COLOR_FULL = '#b42318';
+const COLOR_LANE = '#b35c00';
+const COLOR_CHAINS = '#2474b5';
 
 export const CLOSURE_LEGEND: [string, string][] = [
   ['Full closure', COLOR_FULL],
@@ -25,9 +25,9 @@ export class ClosuresLayer extends DataLayer {
   readonly clickable = ['closures-icon'];
 
   protected addToMap(map: MlMap, beforeId: string | undefined): void {
-    const full = ensureIcon(map, 'diamond', COLOR_FULL, 'bar');
-    const lane = ensureIcon(map, 'diamond', COLOR_LANE, 'bang');
-    const chains = ensureIcon(map, 'diamond', COLOR_CHAINS, 'snow');
+    const full = ensureIcon(map, 'bar', COLOR_FULL);
+    const lane = ensureIcon(map, 'cone', COLOR_LANE);
+    const chains = ensureIcon(map, 'snow', COLOR_CHAINS);
 
     map.addSource(this.id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
     // Selected closure: a dashed line to where it ends (straight line, not the road's shape).
@@ -37,7 +37,7 @@ export class ClosuresLayer extends DataLayer {
         id: 'closures-extent',
         type: 'line',
         source: 'closures-extent',
-        paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.8 },
+        paint: { 'line-color': '#0a84ff', 'line-width': 2, 'line-dasharray': [2, 2], 'line-opacity': 0.8 },
       },
       beforeId,
     );
@@ -49,7 +49,7 @@ export class ClosuresLayer extends DataLayer {
         paint: {
           'circle-radius': 15,
           'circle-color': 'rgba(0,0,0,0)',
-          'circle-stroke-color': '#ffffff',
+          'circle-stroke-color': '#0a84ff',
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0],
         },
       },

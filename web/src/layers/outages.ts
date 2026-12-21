@@ -3,9 +3,9 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description } from './base';
 import { ensureIcon } from './icons';
 
-const COLOR_UNPLANNED = '#ffe14d';
-const COLOR_PLANNED = '#a9ad8c';
-const COLOR_WATER = '#4fb8ff';
+const COLOR_UNPLANNED = '#8a6100';
+const COLOR_PLANNED = '#76795c';
+const COLOR_WATER = '#1673b8';
 
 export const OUTAGE_LEGEND: [string, string][] = [
   ['Power out', COLOR_UNPLANNED],
@@ -30,9 +30,9 @@ export class OutagesLayer extends DataLayer {
   readonly clickable = ['outages-icon'];
 
   protected addToMap(map: MlMap, beforeId: string | undefined): void {
-    const unplanned = ensureIcon(map, 'round', COLOR_UNPLANNED, 'bolt');
-    const planned = ensureIcon(map, 'round', COLOR_PLANNED, 'bolt');
-    const water = ensureIcon(map, 'round', COLOR_WATER, 'drop');
+    const unplanned = ensureIcon(map, 'bolt', COLOR_UNPLANNED);
+    const planned = ensureIcon(map, 'bolt', COLOR_PLANNED);
+    const water = ensureIcon(map, 'drop', COLOR_WATER);
     const customers: ExpressionSpecification = ['to-number', ['get', 'customers'], 1];
     // Size follows customers affected: 1, 100, 1,000, 10,000+.
     const size = (k: number): ExpressionSpecification => [
@@ -55,7 +55,7 @@ export class OutagesLayer extends DataLayer {
         paint: {
           'circle-radius': 17,
           'circle-color': 'rgba(0,0,0,0)',
-          'circle-stroke-color': '#ffffff',
+          'circle-stroke-color': '#0a84ff',
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0],
         },
       },
@@ -70,7 +70,7 @@ export class OutagesLayer extends DataLayer {
         filter: ['any', ['>=', customers, 100], ['>=', ['zoom'], 9]],
         layout: {
           'icon-image': ['match', ['get', 'kind'], 'planned', planned, 'water', water, unplanned],
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 7, size(1.1), 12, size(1.35)],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 7, size(0.85), 12, size(1.05)],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           // Larger outages on top.

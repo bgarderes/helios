@@ -3,15 +3,15 @@ import { timeChart, type Point } from '../ui/chart';
 import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description, type FC } from './base';
 
-const NORMAL = '#5aa9ff';
-const UNRATED = '#4a78ad';
+const NORMAL = '#2f7fd6';
+const UNRATED = '#5f84a8';
 const DOUBTFUL = '#8a949a';
 /** The National Weather Service's own flood colors: [name, color]. */
 const FLOOD: Record<string, [string, string]> = {
-  action: ['Near flood stage', '#ffe14d'],
-  minor: ['Minor flooding', '#ff9900'],
-  moderate: ['Moderate flooding', '#ff3b3b'],
-  major: ['Major flooding', '#cc5cff'],
+  action: ['Near flood stage', '#c99a00'],
+  minor: ['Minor flooding', '#e07b00'],
+  moderate: ['Moderate flooding', '#d92d20'],
+  major: ['Major flooding', '#9a35d0'],
 };
 const RANK = ['none', 'action', 'minor', 'moderate', 'major'];
 /** Gauges without a flood warning are drawn from this zoom on. */
@@ -87,7 +87,7 @@ export class RiversLayer extends DataLayer {
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 3.5, 13, 7],
           'circle-color': ['get', 'color'],
-          'circle-stroke-color': selected('#ffffff', 'rgba(0,0,0,0.75)'),
+          'circle-stroke-color': selected('#0a84ff', '#ffffff'),
           'circle-stroke-width': selected(2.5, 1),
         },
       },
@@ -103,7 +103,7 @@ export class RiversLayer extends DataLayer {
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 6, 12, 10],
           'circle-color': ['get', 'color'],
-          'circle-stroke-color': selected('#ffffff', 'rgba(0,0,0,0.8)'),
+          'circle-stroke-color': selected('#0a84ff', '#ffffff'),
           'circle-stroke-width': selected(3, 1.5),
         },
       },

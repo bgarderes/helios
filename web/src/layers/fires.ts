@@ -5,13 +5,13 @@ import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description, type FC }
 
 /** Age bands (hours) and colors; shared with the panel legend. */
 export const FIRE_AGE_BANDS: [string, string][] = [
-  ['< 3 h', '#ff4d2e'],
-  ['< 12 h', '#ff9a3d'],
+  ['< 3 h', '#e8590c'],
+  ['< 12 h', '#f08c00'],
   ['< 24 h', '#a8674a'],
 ];
 const COLOR_FIXED = '#6f8088';
-const COLOR_LIKELY = '#ffd23f';
-const COLOR_OFFICIAL = '#ff3df0';
+const COLOR_LIKELY = '#e0a800';
+const COLOR_OFFICIAL = '#c4122f';
 export const FIRE_LEGEND: [string, string][] = [...FIRE_AGE_BANDS, ['Official incident (ring)', COLOR_OFFICIAL], ['Likely fire (ring)', COLOR_LIKELY], ['Fixed heat source', COLOR_FIXED]];
 
 const isFixed: ExpressionSpecification = ['==', ['get', 'verdict'], 'fixed'];
@@ -104,8 +104,8 @@ export class FiresLayer extends DataLayer {
           'circle-radius': radius,
           'circle-color': ['case', isFixed, COLOR_FIXED, ageColor],
           'circle-opacity': ['case', isFixed, 0.6, 0.9],
-          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', 'rgba(0,0,0,0.65)'],
-          'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0.75],
+          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
+          'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 1.25],
         },
       },
       beforeId,

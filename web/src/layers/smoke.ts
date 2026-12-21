@@ -4,9 +4,9 @@ import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description } from './
 
 /** One hue, denser = lighter, so it reads as haze on the dark map. */
 export const SMOKE_LEGEND: [string, string][] = [
-  ['Light', '#8f8072'],
-  ['Medium', '#b89f86'],
-  ['Heavy', '#ecd3b4'],
+  ['Light', '#c2ae98'],
+  ['Medium', '#a3835f'],
+  ['Heavy', '#7d5430'],
 ];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const color: ExpressionSpecification = ['match', ['get', 'density'], 'heavy', SMOKE_LEGEND[2][1], 'medium', SMOKE_LEGEND[1][1], SMOKE_LEGEND[0][1]];
@@ -39,7 +39,7 @@ export class SmokeLayer extends DataLayer {
         type: 'line',
         source: this.id,
         paint: {
-          'line-color': ['case', isSelected, '#ffffff', color],
+          'line-color': ['case', isSelected, '#0a84ff', color],
           'line-opacity': ['case', isSelected, 0.95, 0.5],
           'line-width': ['case', isSelected, 2, 1],
         },

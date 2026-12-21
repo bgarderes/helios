@@ -5,12 +5,12 @@ import { compass, fmtWind } from './wind';
 
 /** [waves below this many feet, label, color] */
 const WAVES: [number, string, string][] = [
-  [3, 'Waves < 3 ft', '#8fe3ff'],
-  [6, '3–6 ft', '#4fb0ff'],
-  [10, '6–10 ft', '#ffc23d'],
-  [Infinity, '10 ft +', '#ff5f56'],
+  [3, 'Waves < 3 ft', '#1b86b8'],
+  [6, '3–6 ft', '#2563c9'],
+  [10, '6–10 ft', '#c27c00'],
+  [Infinity, '10 ft +', '#d92d20'],
 ];
-const NO_WAVES = '#9aa7ad';
+const NO_WAVES = '#7b8790';
 export const BUOY_LEGEND: [string, string][] = [...WAVES.map(([, l, c]): [string, string] => [l, c]), ['No wave sensor', NO_WAVES]];
 
 const waveColor = [
@@ -35,8 +35,8 @@ export class BuoysLayer extends DataLayer {
         source: this.id,
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 5, 8.5, 12],
-          'circle-color': 'rgba(8,20,28,0.85)',
-          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#ffffff', waveColor],
+          'circle-color': waveColor,
+          'circle-stroke-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#0a84ff', '#ffffff'],
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 3, 2],
         },
       },
@@ -56,7 +56,7 @@ export class BuoysLayer extends DataLayer {
           'text-allow-overlap': true,
           'text-ignore-placement': true,
         },
-        paint: { 'text-color': waveColor },
+        paint: { 'text-color': '#ffffff' },
       },
       beforeId,
     );

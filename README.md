@@ -1,4 +1,4 @@
-# BASINWATCH
+# Helios
 
 A private, single-user live map of Southern California: flights, ships, traffic
 cameras, earthquakes, satellite heat detections and weather alerts. Every data
@@ -86,6 +86,11 @@ county shapes of San Diego, Imperial, Riverside and San Bernardino counties
 (accurate to about 500 m). Set `"clipToCalifornia": false` to use the plain box.
 
 ## Menu and insights
+
+**Look.** Helios follows your device's light or dark setting, map included. On a phone the
+menu is a sheet over the map with Now, Places and Layers tabs; tap the bar at its top to
+lower it. The app was called BASINWATCH before; its database is still `data/basinwatch.db`,
+so the login, places and history carry over.
 
 **Views.** Overview, Commute, Fire, Storm and Transit each switch on only the layers
 that fit. Layers sit in six groups; open a layer's arrow for its color key, update
@@ -187,7 +192,7 @@ at that spot with its full NWS text.
 **Traffic cameras** (Caltrans, camera list every 15 min). In-service cameras
 from districts 5, 6, 7, 8, 9, 11 and 12 inside the area, about 1,800. Markers
 group into numbered clusters; click a cluster to zoom in. Bright purple
-cameras also offer live video, grey-purple ones only stills. Clicking a camera
+cameras also offer live video, gray-purple ones only stills. Clicking a camera
 shows its current still, re-fetched every minute while the drawer is open, and
 a **Live video** button when Caltrans lists a stream. Several cameras at one
 spot are listed under "Also at this spot".
@@ -387,7 +392,7 @@ header. Without it the app still works and sends a generic identifier.
 Caltrans, CHP, LA Metro, Amtraker, Metrolink, MTS, OpenSky, FIRMS, ArcGIS (outages), IODA, NOAA, AirNow, CAL FIRE, ALERTCalifornia, USGS water, the Iowa Mesonet, Windy and Bark get a generic identifier only; TomTom gets only the key.
 
 **Failures.** Each source runs on its own. When one fails, its row in the layer
-panel turns amber and shows its last good time, its last data stays on the map,
+panel shows a warning and its last good time, its last data stays on the map,
 and it retries (15 s, 30 s, 60 s, ... up to its normal interval). Hover the row
 to see the error. The other layers are not affected.
 
@@ -496,7 +501,8 @@ web/                  Vite frontend (plain TypeScript + MapLibre GL JS)
   login.html, index.html
   src/login.ts, src/main.ts, src/ui/*, src/styles/*
   src/insights.ts     Now scores, nearby, possibly related (pure functions)
-  src/layers/*        one file per map layer
+  src/layers/*        one file per map layer; theme.ts holds the light and dark map colors
+  src/ui/glyphs.ts    icons shared by the menu and the map
 data/                 SQLite database (created at first run, git-ignored)
 dist/web/             built frontend (git-ignored)
 ```
@@ -516,8 +522,8 @@ dist/web/             built frontend (git-ignored)
 9. ✅ Public webcams (mountain and ocean; beach and airport with a Windy key)
    Then: grouped menu with views, Now list, My places, nearest cameras, possibly related
    events, unusual-for-this-hour history; river cameras, river levels, buoys and wind stations;
-   phone alerts near My places
-10. Polish, mobile layout, Raspberry Pi setup with a systemd service
+   phone alerts near My places; renamed Helios, with a new look, light and dark, and a phone layout
+10. Polish, Raspberry Pi setup with a systemd service
 
 Ships (AISStream) are skipped: AISStream shuts down on 2026-12-31 and takes no
 new keys. The durable route is your own AIS receiver, possibly with the Pi.
@@ -525,4 +531,6 @@ new keys. The durable route is your own AIS receiver, possibly with the Pi.
 ## Credits
 
 Basemap: [OpenFreeMap](https://openfreemap.org) dark style, © OpenMapTiles,
-data © OpenStreetMap contributors. Map rendering: MapLibre GL JS.
+data © OpenStreetMap contributors, recolored for light and dark. Map rendering: MapLibre GL JS.
+Design rules: [apple-design-skill](https://github.com/dickwu/apple-design-skill) (MIT).
+Font: Apple's system font on Apple devices, [Inter](https://rsms.me/inter/) (OFL) elsewhere.

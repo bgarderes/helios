@@ -14,7 +14,7 @@ import { ROOT, area } from '../server/config.ts';
 import { simplifyRing, polygonsOf, type AreaGeom, type Ring } from '../server/geo.ts';
 
 const COUNTIES = ['CAC073', 'CAC025', 'CAC065', 'CAC071']; // San Diego, Imperial, Riverside, San Bernardino
-const UA = `BASINWATCH/0.1 (${process.env.NWS_CONTACT || 'personal dashboard'})`;
+const UA = `Helios/0.1 (${process.env.NWS_CONTACT || 'personal dashboard'})`;
 const STEP = 0.005; // degrees of latitude between scanlines (~550 m)
 
 const rings: Ring[] = [];

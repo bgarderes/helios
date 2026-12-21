@@ -59,7 +59,7 @@ export async function send(title: string, text: string, urgent: boolean): Promis
   const message = {
     title: fit(title, 250),
     body: fit(text, 1500),
-    group: 'BASINWATCH',
+    group: 'Helios',
     ...(urgent ? { level: 'critical', volume: URGENT_VOLUME } : { level: 'active' }),
   };
   const body = JSON.stringify({ device_key: key, ...(encrypted ? encrypt(JSON.stringify(message), secret) : message) });

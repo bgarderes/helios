@@ -2,15 +2,18 @@ import type { ExpressionSpecification, Map as MlMap, MapGeoJSONFeature } from 'm
 import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description, type FC } from './base';
 import { ensureIcon } from './icons';
+import type { Glyph } from '../ui/glyphs';
+
+const MARK: Record<string, Glyph> = { collision: 'car', fire: 'flame', closure: 'bar', weather: 'smoke' };
 
 /** CHP incident kinds and colors; shared with the panel legend. */
 const KINDS: [kind: string, label: string, color: string][] = [
-  ['collision', 'Collision', '#ff9f43'],
-  ['hazard', 'Hazard', '#ffd166'],
-  ['fire', 'Fire', '#ff4d2e'],
-  ['closure', 'Closure', '#ff5fa2'],
-  ['weather', 'Weather', '#74c0fc'],
-  ['other', 'Other', '#a0a7b0'],
+  ['collision', 'Collision', '#c2410c'],
+  ['hazard', 'Hazard', '#a16207'],
+  ['fire', 'Fire', '#d92d20'],
+  ['closure', 'Closure', '#be2470'],
+  ['weather', 'Weather', '#1769c2'],
+  ['other', 'Other', '#667085'],
 ];
 export const INCIDENT_LEGEND: [string, string][] = KINDS.map(([, label, color]) => [label, color]);
 
@@ -36,8 +39,8 @@ export class IncidentsLayer extends DataLayer {
   }
 
   protected addToMap(map: MlMap, beforeId: string | undefined): void {
-    const pairs = KINDS.flatMap(([kind, , color]) => [kind, ensureIcon(map, 'triangle', color, 'bang')]);
-    const icon = ['match', ['get', 'kind'], ...pairs, ensureIcon(map, 'triangle', KINDS.at(-1)![2], 'bang')] as unknown as ExpressionSpecification;
+    const pairs = KINDS.flatMap(([kind, , color]) => [kind, ensureIcon(map, MARK[kind] ?? 'bang', color)]);
+    const icon = ['match', ['get', 'kind'], ...pairs, ensureIcon(map, 'bang', KINDS.at(-1)![2])] as unknown as ExpressionSpecification;
 
     map.addSource(this.id, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id' });
     map.addLayer(
@@ -49,7 +52,7 @@ export class IncidentsLayer extends DataLayer {
         paint: {
           'circle-radius': 16,
           'circle-color': 'rgba(0,0,0,0)',
-          'circle-stroke-color': '#ffffff',
+          'circle-stroke-color': '#0a84ff',
           'circle-stroke-width': ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0],
         },
       },

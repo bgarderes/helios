@@ -3,7 +3,7 @@ import { detailTable } from '../ui/drawer';
 import { DataLayer, el, extLink, fmtAgo, fmtPacific, type Description } from './base';
 import { ensureIcon } from './icons';
 
-const COLOR_ACTIVE = '#ff3df0';
+const COLOR_ACTIVE = '#c4122f';
 const COLOR_ENDED = '#8b7f8f';
 
 export const CALFIRE_LEGEND: [string, string][] = [
@@ -24,14 +24,14 @@ export class CalfireLayer extends DataLayer {
         type: 'symbol',
         source: this.id,
         layout: {
-          'icon-image': ['case', ['get', 'active'], ensureIcon(map, 'round', COLOR_ACTIVE, 'flame'), ensureIcon(map, 'round', COLOR_ENDED, 'flame')],
+          'icon-image': ['case', ['get', 'active'], ensureIcon(map, 'flame', COLOR_ACTIVE), ensureIcon(map, 'flame', COLOR_ENDED)],
           'icon-size': ['interpolate', ['linear'], ['coalesce', ['get', 'acres'], 0], 0, 1, 1000, 1.25, 50000, 1.6],
           'icon-allow-overlap': true,
           'text-field': ['get', 'name'],
           'text-font': ['Noto Sans Bold'],
           'text-size': 11.5,
           'text-anchor': 'top',
-          'text-offset': [0, 1.1],
+          'text-offset': [0, 1.5],
           'text-optional': true,
         },
         paint: { 'text-color': '#ffd7fb', 'text-halo-color': 'rgba(10,6,14,0.9)', 'text-halo-width': 1.4 },

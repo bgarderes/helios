@@ -1,7 +1,7 @@
 import { fmtMiles, nearest, relatedTo, type Data, type LonLat, type MapEvent } from '../insights';
 import { el } from '../layers/base';
 import { fmtFlow, fmtLevel } from '../layers/rivers';
-import { layerColor } from './now';
+import { layerTile } from './now';
 import type { LayerId } from './layers';
 
 export type OpenFeature = (layer: LayerId, id: string | number) => void;
@@ -11,8 +11,9 @@ export function eventRow(e: MapEvent, aside: string, open: OpenFeature): HTMLEle
   const b = el(
     'button',
     { type: 'button', class: 'event' },
-    el('span', { class: 'event__dot', style: `--c:${layerColor(e.layer)}` }),
-    el('span', { class: 'event__text' }, el('b', {}, e.title), el('span', {}, e.sub), aside ? el('span', { class: 'event__near' }, aside) : null),
+    layerTile(e.layer),
+    el('span', { class: 'event__text' }, el('b', {}, e.title), el('span', {}, e.sub)),
+    aside ? el('span', { class: 'event__near' }, aside) : null,
   );
   b.addEventListener('click', () => e.featureId !== null && open(e.layer, e.featureId));
   return el('li', {}, b);
