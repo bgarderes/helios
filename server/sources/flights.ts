@@ -1,16 +1,16 @@
 /**
- * Flights: OpenSky Network /states/all with automatic fallback to adsb.fi
- * (free, no key, personal/non-commercial, 1 req/s limit) when OpenSky
- * credentials are missing or OpenSky is unreachable (e.g. HTTP 522 from
- * Cloudflare egress IPs).
+ * Flights: OpenSky Network /states/all with automatic fallback to adsb.lol
+ * (ODbL 1.0, optional free API key via ADSB_LOL_API_KEY for dedicated quota)
+ * and adsb.fi (personal/non-commercial, 1 req/s).
  *
  * https://openskynetwork.github.io/opensky-api/rest.html
+ * https://api.adsb.lol/docs
  * https://opendata.adsb.fi/
  *
  * OpenSky auth is OAuth2 client-credentials (token lasts 30 min, cached in
- * memory). The box is ~20 sq deg (1 credit/call; 2,880/day at 30 s vs 4,000
- * free quota). On 5xx/network failure, OpenSky cools down for 15 min so polls
- * go straight to adsb.fi without stalling.
+ * memory). From Cloudflare Workers egress IPs, OpenSky can time out (522) and
+ * adsb.fi can return 403, while keyless adsb.lol shares a 500/day IP bucket.
+ * Setting ADSB_LOL_API_KEY gives a dedicated 500–1,000/day quota via x-api-key.
  */
 import type { Logger } from '../runtime.ts';
 import { getEnv } from '../runtime.ts';
@@ -22,15 +22,18 @@ const tokenUrl = () =>
   getEnv('OPENSKY_AUTH_URL') ||
   'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
 const apiUrl = () => getEnv('OPENSKY_API_URL') || 'https://opensky-network.org/api';
+const adsbLolBase = () => getEnv('ADSB_LOL_URL') || 'https://api.adsb.lol/v2';
 const adsbFiBase = () => getEnv('ADSB_FI_URL') || 'https://opendata.adsb.fi/api/v2';
 
 const INTERVAL_MS = 30_000;
+const ADSB_LOL_INTERVAL_MS = 60_000;
 /** Keep this many credits back; below it, polls spread out over the rest of the UTC day. */
 const RESERVE = 100;
 /** Positions older than this (relative to the response time) are dropped. */
 const MAX_POSITION_AGE_S = 120;
-/** Skip OpenSky retries for 15 min after a 5xx/timeout/network failure. */
-const OPENSKY_COOLDOWN_MS = 15 * 60_000;
+/** Skip failed providers briefly so polls stay fast without stalling on timeouts. */
+const COOLDOWN_MS = 15 * 60_000;
+const MAX_RETRY_MS = 6 * 3_600_000;
 
 const M_TO_FT = 3.28084;
 const MS_TO_KT = 1.943844;
@@ -95,11 +98,14 @@ class HttpError extends Error {
 export function flightsSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const getClientId = () => getEnv('OPENSKY_CLIENT_ID')?.trim() ?? '';
   const getClientSecret = () => getEnv('OPENSKY_CLIENT_SECRET')?.trim() ?? '';
+  const getAdsbLolKey = () => getEnv('ADSB_LOL_API_KEY')?.trim() ?? '';
 
   let token: { value: string; expiresAt: number } | null = null;
   let creditsLeft: number | null = null;
   let waitMs: number | null = null;
   let openSkyRetryAt = 0;
+  let adsbLolRetryAt = 0;
+  let adsbFiRetryAt = 0;
 
   async function getToken(signal: AbortSignal, force = false): Promise<string> {
     if (!force && token && Date.now() < token.expiresAt - 60_000) return token.value;
@@ -197,26 +203,28 @@ export function flightsSource(userAgent: string, log: Logger): Omit<SourceOption
     return fc;
   }
 
-  async function fetchAdsbFi(signal: AbortSignal, reason?: string): Promise<FeatureCollection> {
+  function areaQuery(): { lat: string; lon: string; dist: number } {
     const centerLat = (area.bbox.south + area.bbox.north) / 2;
     const centerLon = (area.bbox.west + area.bbox.east) / 2;
     const dLatNm = ((area.bbox.north - area.bbox.south) / 2) * 60;
     const dLonNm = ((area.bbox.east - area.bbox.west) / 2) * Math.cos((centerLat * Math.PI) / 180) * 60;
-    const radiusNm = Math.min(250, Math.ceil(Math.hypot(dLatNm, dLonNm) + 5));
-    const url = `${adsbFiBase()}/lat/${centerLat.toFixed(3)}/lon/${centerLon.toFixed(3)}/dist/${radiusNm}`;
-    const res = await fetch(url, {
-      signal,
-      redirect: 'error',
-      headers: { 'User-Agent': userAgent, Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      const body = (await res.text().catch(() => '')).slice(0, 200);
-      throw new Error(`HTTP ${res.status} from adsb.fi${body ? `: ${body}` : ''}`);
-    }
-    const json = (await res.json()) as { now?: number; aircraft?: AdsbFiAircraft[] };
-    const nowMs = typeof json.now === 'number' && Number.isFinite(json.now) ? json.now * 1000 : Date.now();
+    return {
+      lat: centerLat.toFixed(3),
+      lon: centerLon.toFixed(3),
+      dist: Math.min(250, Math.ceil(Math.hypot(dLatNm, dLonNm) + 5)),
+    };
+  }
+
+  function parseReadsbAircraft(
+    aircraft: AdsbFiAircraft[],
+    rawNow: number | undefined,
+    source: 'adsb.lol' | 'adsb.fi',
+    detail: string,
+  ): FeatureCollection {
+    // adsb.lol returns epoch ms; adsb.fi returns epoch seconds.
+    const nowMs = typeof rawNow === 'number' && Number.isFinite(rawNow) ? (rawNow > 1e12 ? rawNow : rawNow * 1000) : Date.now();
     const features = [];
-    for (const a of json.aircraft ?? []) {
+    for (const a of aircraft) {
       const icao = a.hex?.trim().toLowerCase();
       if (!icao || typeof a.lon !== 'number' || typeof a.lat !== 'number' || !inArea(a.lon, a.lat)) continue;
       const ageS = Math.max(0, Number(a.seen_pos ?? a.seen ?? 0));
@@ -232,7 +240,7 @@ export function flightsSource(userAgent: string, log: Logger): Omit<SourceOption
         geometry: { type: 'Point', coordinates: [Math.round(a.lon * 1e5) / 1e5, Math.round(a.lat * 1e5) / 1e5] },
         properties: {
           id: icao,
-          source: 'adsb.fi',
+          source,
           callsign: a.flight?.trim() || null,
           country: null,
           registration: a.r?.trim() || null,
@@ -252,11 +260,53 @@ export function flightsSource(userAgent: string, log: Logger): Omit<SourceOption
         },
       });
     }
-    return {
-      type: 'FeatureCollection',
-      features,
-      detail: reason ? `Live positions via adsb.fi (${reason})` : 'Live positions via adsb.fi',
-    };
+    return { type: 'FeatureCollection', features, detail };
+  }
+
+  async function fetchAdsbLol(signal: AbortSignal): Promise<FeatureCollection> {
+    const { lat, lon, dist } = areaQuery();
+    const key = getAdsbLolKey();
+    const headers: Record<string, string> = { 'User-Agent': userAgent, Accept: 'application/json' };
+    if (key) headers['x-api-key'] = key;
+    const res = await fetch(`${adsbLolBase()}/lat/${lat}/lon/${lon}/dist/${dist}`, {
+      signal,
+      redirect: 'error',
+      headers,
+    });
+    if (res.status === 429) {
+      await res.body?.cancel().catch(() => {});
+      const retryS = Number(res.headers.get('retry-after'));
+      const wait = Number.isFinite(retryS) && retryS > 0 ? Math.min(MAX_RETRY_MS, retryS * 1000) : COOLDOWN_MS;
+      adsbLolRetryAt = Date.now() + wait;
+      throw new HttpError(429, key ? 'adsb.lol API key quota exhausted' : 'adsb.lol shared IP quota exhausted (HTTP 429)');
+    }
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 120);
+      throw new HttpError(res.status, `HTTP ${res.status} from adsb.lol${body ? `: ${body}` : ''}`);
+    }
+    const json = (await res.json()) as { now?: number; ac?: AdsbFiAircraft[] };
+    waitMs = ADSB_LOL_INTERVAL_MS;
+    return parseReadsbAircraft(
+      json.ac ?? [],
+      json.now,
+      'adsb.lol',
+      key ? 'Live positions via adsb.lol (every 60 s)' : 'Live positions via adsb.lol (shared quota, every 60 s)',
+    );
+  }
+
+  async function fetchAdsbFi(signal: AbortSignal): Promise<FeatureCollection> {
+    const { lat, lon, dist } = areaQuery();
+    const res = await fetch(`${adsbFiBase()}/lat/${lat}/lon/${lon}/dist/${dist}`, {
+      signal,
+      redirect: 'error',
+      headers: { 'User-Agent': userAgent, Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 120);
+      throw new HttpError(res.status, `HTTP ${res.status} from adsb.fi${body ? `: ${body}` : ''}`);
+    }
+    const json = (await res.json()) as { now?: number; aircraft?: AdsbFiAircraft[] };
+    return parseReadsbAircraft(json.aircraft ?? [], json.now, 'adsb.fi', 'Live positions via adsb.fi');
   }
 
   /** Spread the remaining credits over what is left of the UTC day (OpenSky's daily refill). */
@@ -278,24 +328,47 @@ export function flightsSource(userAgent: string, log: Logger): Omit<SourceOption
       return Math.max(w ?? 0, budgetDelay() ?? 0) || null;
     },
     async fetch(signal) {
+      const errors: string[] = [];
+      const now = Date.now();
       const hasOpenSky = Boolean(getClientId() && getClientSecret());
-      if (hasOpenSky && Date.now() >= openSkyRetryAt) {
+
+      if (hasOpenSky && now >= openSkyRetryAt) {
         try {
           return await fetchOpenSky(signal);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          const isBadCreds = err instanceof HttpError && (err.status === 400 || err.status === 401);
-          if (isBadCreds) {
-            log.warn({ source: 'flights', err: msg }, 'OpenSky rejected credentials; falling back to adsb.fi');
-            openSkyRetryAt = Date.now() + OPENSKY_COOLDOWN_MS;
-          } else if (!(err instanceof HttpError && err.status === 429)) {
-            log.warn({ source: 'flights', err: msg }, 'OpenSky unreachable; falling back to adsb.fi');
-            openSkyRetryAt = Date.now() + OPENSKY_COOLDOWN_MS;
-          }
-          return fetchAdsbFi(signal, 'OpenSky unavailable');
+          errors.push(msg);
+          if (!(err instanceof HttpError && err.status === 429)) openSkyRetryAt = Date.now() + COOLDOWN_MS;
+          log.warn({ source: 'flights', err: msg }, 'OpenSky unavailable; trying fallback');
         }
       }
-      return fetchAdsbFi(signal, hasOpenSky ? 'OpenSky cooling down' : undefined);
+
+      if (Date.now() >= adsbLolRetryAt) {
+        try {
+          return await fetchAdsbLol(signal);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          errors.push(msg);
+          if (!(err instanceof HttpError && err.status === 429)) adsbLolRetryAt = Date.now() + COOLDOWN_MS;
+          log.warn({ source: 'flights', err: msg }, 'adsb.lol unavailable; trying fallback');
+        }
+      }
+
+      if (Date.now() >= adsbFiRetryAt) {
+        try {
+          return await fetchAdsbFi(signal);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          errors.push(msg);
+          adsbFiRetryAt = Date.now() + COOLDOWN_MS;
+          log.warn({ source: 'flights', err: msg }, 'adsb.fi unavailable');
+        }
+      }
+
+      const hint = getAdsbLolKey()
+        ? 'All flight feeds are currently unavailable or rate-limited.'
+        : 'Add a free ADSB_LOL_API_KEY secret from https://www.adsb.lol/mmb to bypass shared Cloudflare IP limits.';
+      throw new Error(errors.length ? `${errors[0]} — ${hint}` : hint);
     },
   };
 }

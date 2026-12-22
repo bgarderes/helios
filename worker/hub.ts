@@ -59,6 +59,7 @@ export interface WorkerEnv {
   NWS_CONTACT?: string;
   OPENSKY_CLIENT_ID?: string;
   OPENSKY_CLIENT_SECRET?: string;
+  ADSB_LOL_API_KEY?: string;
   FIRMS_MAP_KEY?: string;
   TOMTOM_API_KEY?: string;
   METROLINK_API_KEY?: string;

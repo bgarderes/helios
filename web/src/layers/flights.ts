@@ -152,7 +152,8 @@ export class FlightsLayer extends DataLayer {
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
     const name = (p.callsign as string | null) || String(p.id).toUpperCase();
 
-    const isAdsbFi = p.source === 'adsb.fi';
+    const src = String(p.source ?? 'opensky');
+    const isReadsb = src === 'adsb.fi' || src === 'adsb.lol';
     const vr = typeof p.vrateFpm === 'number' ? p.vrateFpm : null;
     const rows: [string, string][] = [
       ['Altitude', p.onGround === true || p.onGround === 'true' ? 'On the ground' : fmtNum(p.altFt, 'ft')],
@@ -161,10 +162,10 @@ export class FlightsLayer extends DataLayer {
       ['Vertical rate', vr === null ? '—' : vr === 0 ? 'Level' : `${vr > 0 ? '▲' : '▼'} ${Math.abs(vr).toLocaleString('en-US')} ft/min`],
       ['Squawk', p.squawk ? (SQUAWK_TEXT[String(p.squawk)] ?? String(p.squawk)) : '—'],
       ['Aircraft type', (p.typeDesc as string | null) || CATEGORY[Number(p.category)] || 'Not reported'],
-      ...(isAdsbFi
+      ...(isReadsb
         ? ([
             ['Registration', String(p.registration ?? '—')],
-            ['Operator', String(p.operator ?? '—')],
+            ...(p.operator ? [['Operator', String(p.operator)]] : []),
           ] as [string, string][])
         : ([['Registered in', String(p.country ?? '—')]] as [string, string][])),
       ['ICAO address', String(p.id).toUpperCase()],
@@ -176,7 +177,13 @@ export class FlightsLayer extends DataLayer {
       body.append(el('p', { class: 'flight__emergency mono' }, `Emergency squawk ${SQUAWK_TEXT[String(p.squawk)]}`));
     }
     const note = el('p', { class: 'drawer__note' });
-    if (isAdsbFi) {
+    if (src === 'adsb.lol') {
+      note.append(
+        'Live positions from ',
+        el('a', { href: 'https://adsb.lol', target: '_blank', rel: 'noopener noreferrer' }, 'adsb.lol'),
+        ' (ODbL 1.0), updated every 60 s. No flight history is kept.',
+      );
+    } else if (src === 'adsb.fi') {
       note.append(
         'Live positions from ',
         el('a', { href: 'https://adsb.fi', target: '_blank', rel: 'noopener noreferrer' }, 'adsb.fi'),
