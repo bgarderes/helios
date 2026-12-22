@@ -570,6 +570,34 @@ dist/web/             built frontend (git-ignored)
 Ships (AISStream) are skipped: AISStream shuts down on 2026-12-31 and takes no
 new keys. The durable route is your own AIS receiver, possibly with the Pi.
 
+## Cloudflare Workers Free deployment
+
+Helios can also run as an always-on HTTPS website on **Cloudflare Workers Free (\$0/month, no credit card required)** alongside the local Node.js 24 mode above:
+
+- **Hosting**: Workers Static Assets (`dist/web` / `.cloudflare/output/v1/workers/default/assets`), a thin Worker (`worker/index.ts`), and a singleton SQLite-backed Durable Object (`HeliosHub` in `worker/hub.ts`) using WebSocket Hibernation and a 15-minute Cron safety wake-up.
+- **Free-tier adaptations** (to stay inside 10 ms CPU, 50 external subrequests, and 6 concurrent outbound connections):
+  - Alarms poll **1 due source per tick** (with Caltrans cameras/closures updating incrementally and NWS alert zones capped per poll until cached).
+  - Heavy public files stream straight through the Worker (`< 1 ms` CPU) and parse in the browser: **Caltrans District 7 LA closures (~13 MB)** via `/api/closures-raw/lcs7` (`shared/closures-parse.ts`) and **NOAA HRRR GRIB2 weather slices** via `/api/hrrr/slice` (`shared/grib.ts`, drawn onto a canvas layer in `web/src/layers/radar.ts`).
+  - Unattended 7:00 am morning brief weather uses **NOAA NWS gridpoint JSON** (`api.weather.gov`, rounded to 2 decimal places / ~1.1 km and cached 30 days) in `server/notify/nws-brief.ts` instead of server-side GRIB2 decoding.
+  - Authentication uses a **256-bit random Access Key** verified with SHA-256 + constant-time comparison (`< 0.1 ms` CPU) instead of native `@node-rs/argon2`, while keeping the same `HttpOnly; SameSite=Strict; Secure` session cookie, rate limits, and strict CSP.
+- **Revised privacy model**: In Cloudflare mode, Helios is reachable over the public HTTPS internet behind its login screen, API keys live as encrypted Worker secrets, and `My places` / history live in Cloudflare Durable Object SQLite (not only on local `data/`). Local `npm run dev` / `npm start` remains untouched for loopback/Tailscale/Raspberry Pi hosting.
+
+### Deploy commands
+
+```powershell
+npx cf auth login                                           # once per machine
+node scripts/prepare-cf-secrets.ts                          # reads .env into git-ignored data/cf.secrets.json
+npm run cf:deploy -- --secrets-file data/cf.secrets.json
+Remove-Item data/cf.secrets.json                            # remove temp secrets file right away
+# First-time seed only: upload a temporary SETUP_TOKEN secret, seed, then delete SETUP_TOKEN immediately
+npx cf workers secrets update --worker helios --type secret_text SETUP_TOKEN
+$env:SETUP_TOKEN = "<same token>"
+node scripts/seed-cloudflare.ts --url https://helios.<subdomain>.workers.dev
+# Delete SETUP_TOKEN in Cloudflare dashboard/API so /api/admin/seed permanently returns 404
+```
+
+For ongoing checks: `npm test`, `npm run cf:typecheck`, `npm run cf:build`, and `npx cf observability tail --worker helios`.
+
 ## Credits
 
 Basemap: [OpenFreeMap](https://openfreemap.org) dark style, © OpenMapTiles,

@@ -6,9 +6,7 @@
  * Those zone shapes are fetched once, simplified, and cached in SQLite
  * (zone boundaries change about twice a year).
  */
-import type { FastifyBaseLogger } from 'fastify';
 import { area } from '../config.ts';
-import { db } from '../db.ts';
 import {
   bboxIntersects,
   bboxOf,
@@ -17,9 +15,10 @@ import {
   type AreaGeom,
   type Ring,
 } from '../geo.ts';
+import { getDb, getEnv, isWorkerRuntime, type Logger } from '../runtime.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
 
-const NWS = process.env.NWS_API_URL || 'https://api.weather.gov';
+const nwsBase = () => getEnv('NWS_API_URL') || 'https://api.weather.gov';
 const ZONE_PREFIX = 'https://api.weather.gov/zones/';
 const ZONE_TTL_MS = 30 * 86_400_000;
 const ZONE_RETRY_MS = 10 * 60_000;
@@ -55,16 +54,14 @@ interface NwsAlert {
 
 // ---------------------------------------------------------------- zone cache
 
-const getZone = db.prepare('SELECT value, updated_at AS updatedAt FROM cache WHERE key = ?');
-const putZone = db.prepare(
-  'INSERT INTO cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-);
 const zoneMemo = new Map<string, AreaGeom | null>();
 const zoneFailedAt = new Map<string, number>();
 
 function cachedZone(url: string): { geom: AreaGeom | null } | undefined {
   if (zoneMemo.has(url)) return { geom: zoneMemo.get(url)! };
-  const row = getZone.get(`nwszone:${url}`) as { value: string; updatedAt: number } | undefined;
+  const row = getDb()
+    .prepare('SELECT value, updated_at AS updatedAt FROM cache WHERE key = ?')
+    .get(`nwszone:${url}`) as { value: string; updatedAt: number } | undefined;
   if (!row || Date.now() - row.updatedAt > ZONE_TTL_MS) return undefined;
   const geom = JSON.parse(row.value) as AreaGeom | null;
   zoneMemo.set(url, geom);
@@ -77,17 +74,23 @@ async function fetchZone(url: string, ua: string, signal: AbortSignal): Promise<
     headers: { 'User-Agent': ua, Accept: 'application/geo+json' },
   });
   const geom = json.geometry ? simplifyGeom(json.geometry, SIMPLIFY_DEG) : null;
-  putZone.run(`nwszone:${url}`, JSON.stringify(geom), Date.now());
+  getDb()
+    .prepare(
+      'INSERT INTO cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    )
+    .run(`nwszone:${url}`, JSON.stringify(geom), Date.now());
   zoneMemo.set(url, geom);
   return geom;
 }
 
-/** Resolves the zones not yet cached, 4 at a time. Failures are retried on a later poll. */
-async function resolveZones(urls: string[], ua: string, signal: AbortSignal, log: FastifyBaseLogger) {
+/** Resolves uncached zones. On Workers Free, caps per-poll fetches so cold start stays under 50 subrequests. */
+async function resolveZones(urls: string[], ua: string, signal: AbortSignal, log: Logger) {
   const now = Date.now();
-  const todo = urls.filter(
+  const allTodo = urls.filter(
     (u) => u.startsWith(ZONE_PREFIX) && !cachedZone(u) && now - (zoneFailedAt.get(u) ?? 0) > ZONE_RETRY_MS,
   );
+  const cap = isWorkerRuntime() ? 10 : allTodo.length;
+  const todo = allTodo.slice(0, cap);
   let next = 0;
   const worker = async () => {
     while (next < todo.length && !signal.aborted) {
@@ -101,17 +104,17 @@ async function resolveZones(urls: string[], ua: string, signal: AbortSignal, log
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  if (todo.length) log.info({ fetched: todo.length }, 'zone shapes fetched');
+  if (todo.length) log.info({ fetched: todo.length, remaining: allTodo.length - todo.length }, 'zone shapes fetched');
 }
 
 // ---------------------------------------------------------------- source
 
-export function alertsSource(ua: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function alertsSource(ua: string, log: Logger): Omit<SourceOptions, 'id'> {
   return {
     intervalMs: 120_000,
-    timeoutMs: 90_000, // first run fetches many zone shapes
+    timeoutMs: 90_000,
     async fetch(signal) {
-      const json = await fetchJson<{ features: NwsAlert[] }>(`${NWS}/alerts/active?area=CA`, {
+      const json = await fetchJson<{ features: NwsAlert[] }>(`${nwsBase()}/alerts/active?area=CA`, {
         signal,
         headers: { 'User-Agent': ua, Accept: 'application/geo+json' },
       });
@@ -127,6 +130,7 @@ export function alertsSource(ua: string, log: FastifyBaseLogger): Omit<SourceOpt
       await resolveZones(needed, ua, signal, log);
 
       const features = [];
+      let pendingZones = 0;
       for (const f of live) {
         const p = f.properties;
         let geometry: AreaGeom | null = f.geometry ? simplifyGeom(f.geometry, SIMPLIFY_DEG) : null;
@@ -136,15 +140,13 @@ export function alertsSource(ua: string, log: FastifyBaseLogger): Omit<SourceOpt
           for (const z of p.affectedZones) {
             const c = cachedZone(z);
             if (!c) unresolved++;
-            // Keep only the zone pieces that reach into the box.
             else if (c.geom)
               for (const poly of polygonsOf(c.geom))
                 if (bboxIntersects(bboxOf({ type: 'Polygon', coordinates: poly }), area.bbox)) polys.push(poly);
           }
           if (polys.length) geometry = { type: 'MultiPolygon', coordinates: polys };
         }
-        // Filter to the box. An alert whose shapes could not be fetched yet is kept
-        // (without geometry) rather than silently dropped.
+        pendingZones += unresolved;
         if (geometry ? !bboxIntersects(bboxOf(geometry), area.bbox) : unresolved === 0) continue;
 
         features.push({
@@ -173,7 +175,9 @@ export function alertsSource(ua: string, log: FastifyBaseLogger): Omit<SourceOpt
         });
       }
       features.sort((a, b) => a.properties.severityRank - b.properties.severityRank);
-      return { type: 'FeatureCollection', features } satisfies FeatureCollection;
+      const fc: FeatureCollection = { type: 'FeatureCollection', features };
+      if (pendingZones > 0 && isWorkerRuntime()) fc.note = 'Loading remaining alert zone shapes';
+      return fc;
     },
   };
 }

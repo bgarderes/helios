@@ -3,18 +3,17 @@
  * https://cwwp2.dot.ca.gov/documentation/cctv/cctv.htm
  *
  * Only the camera list is polled. Still images and video are fetched on
- * demand through the proxy routes in server/cameras-proxy.ts, only while a
- * camera is open in the drawer, and are never stored.
+ * demand through proxy routes, only while a camera is open in the drawer,
+ * and are never stored.
  */
-import type { FastifyBaseLogger } from 'fastify';
 import { loadCache, saveCache } from '../cache.ts';
 import { inArea } from '../geo.ts';
+import { getEnv, isWorkerRuntime, type Logger } from '../runtime.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
 
-/** Districts that touch the area: 5 Central Coast, 6 Fresno/Kern, 7 LA/Ventura, 8 San Bernardino/Riverside, 9 Eastern Sierra, 11 San Diego/Imperial, 12 Orange. */
 export const CAMERA_DISTRICTS = [5, 6, 7, 8, 9, 11, 12];
 
-const BASE = process.env.CALTRANS_CCTV_URL || 'https://cwwp2.dot.ca.gov/data';
+const caltransBase = () => getEnv('CALTRANS_CCTV_URL') || 'https://cwwp2.dot.ca.gov/data';
 const IMAGE_HOST = 'cwwp2.dot.ca.gov';
 const VIDEO_HOST = 'wzmedia.dot.ca.gov';
 
@@ -39,16 +38,12 @@ interface CwwpCamera {
   };
 }
 
-/** What the proxy needs to know about a camera. Never sent to the browser. */
 export interface CameraLinks {
   image: URL;
-  /** Folder of the HLS stream (ends with "/"), if the camera has one. */
   streamBase: URL | null;
-  /** Playlist file name inside streamBase. */
   streamPlaylist: string | null;
 }
 
-/** Current links by camera id, refreshed with every poll of the list. */
 export const cameraLinks = new Map<string, CameraLinks>();
 
 function httpsUrl(s: string | undefined, host: string): URL | null {
@@ -63,25 +58,22 @@ function httpsUrl(s: string | undefined, host: string): URL | null {
 
 function districtUrl(d: number): string {
   const dd = String(d).padStart(2, '0');
-  return `${BASE}/d${d}/cctv/cctvStatusD${dd}.json`;
+  return `${caltransBase()}/d${d}/cctv/cctvStatusD${dd}.json`;
 }
 
 interface DistrictList {
   features: unknown[];
   links: [string, CameraLinks][];
 }
-/** The same, as JSON. */
 interface SavedList {
   features: unknown[];
   links: [string, { image: string; streamBase: string | null; streamPlaylist: string | null }][];
 }
 const SAVED_MAX_AGE_MS = 30 * 24 * 3_600_000;
 
-export function camerasSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
-  // Last good list per district, so one district failing keeps its cameras on the map.
+export function camerasSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const lastGood = new Map<number, DistrictList>();
   let restoredAt = 0;
-  // Lists saved by an earlier run: Caltrans can take minutes to send them.
   for (const d of CAMERA_DISTRICTS) {
     const saved = loadCache<SavedList>(`cameras:d${d}`, SAVED_MAX_AGE_MS);
     if (!saved) continue;
@@ -93,7 +85,6 @@ export function camerasSource(userAgent: string, log: FastifyBaseLogger): Omit<S
     restoredAt = restoredAt ? Math.min(restoredAt, saved.at) : saved.at;
   }
 
-  /** All districts' last good cameras; also refreshes the proxy's list of links. */
   function collect(): FeatureCollection {
     const features: unknown[] = [];
     cameraLinks.clear();
@@ -117,14 +108,13 @@ export function camerasSource(userAgent: string, log: FastifyBaseLogger): Omit<S
     const links: [string, CameraLinks][] = [];
     const seen = new Set<string>();
     for (const { cctv: c } of json.data) {
-      if (!c || c.inService !== 'true') continue; // spec: hide out-of-service cameras
+      if (!c || c.inService !== 'true') continue;
       const lat = Number(c.location?.latitude);
       const lon = Number(c.location?.longitude);
       if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat === 0 || !inArea(lon, lat)) continue;
       const image = httpsUrl(c.imageData?.static?.currentImageURL, IMAGE_HOST);
       if (!image) continue;
 
-      // The image folder name is stable and unique within a district.
       const slug = image.pathname.split('/').filter(Boolean).at(-2) ?? c.index;
       const id = `d${d}-${slug}`;
       if (seen.has(id)) continue;
@@ -146,7 +136,6 @@ export function camerasSource(userAgent: string, log: FastifyBaseLogger): Omit<S
           route: c.location.route || null,
           direction: c.location.direction || null,
           district: d,
-          /** HLS playlist file name for /api/cameras/:id/video/:file, or empty. */
           video: streamBase ? streamPlaylist : '',
           refreshMin: Number(c.imageData.static.currentImageUpdateFrequency) || null,
         },
@@ -155,29 +144,29 @@ export function camerasSource(userAgent: string, log: FastifyBaseLogger): Omit<S
     return { features, links };
   }
 
+  // Round-robin cursor on Workers so each poll updates 1 district cleanly within 10 ms CPU.
+  let nextIdx = 0;
+
   return {
-    intervalMs: 15 * 60_000, // the list changes rarely; images are fetched live on demand
-    timeoutMs: 180_000, // Los Angeles alone can take over a minute
+    intervalMs: isWorkerRuntime() ? 2 * 60_000 : 15 * 60_000,
+    timeoutMs: 180_000,
     restore: () => (lastGood.size ? { data: collect(), at: restoredAt } : null),
     async fetch(signal) {
-      const results = await Promise.allSettled(CAMERA_DISTRICTS.map((d) => loadDistrict(d, signal)));
+      const targets = isWorkerRuntime() ? [CAMERA_DISTRICTS[nextIdx++ % CAMERA_DISTRICTS.length]] : CAMERA_DISTRICTS;
       const failed: number[] = [];
-      results.forEach((r, i) => {
-        const d = CAMERA_DISTRICTS[i];
-        if (r.status === 'fulfilled') {
-          lastGood.set(d, r.value);
-          saveCache(`cameras:d${d}`, r.value); // URLs become strings
-        } else {
+      for (const d of targets) {
+        try {
+          const val = await loadDistrict(d, signal);
+          lastGood.set(d, val);
+          saveCache(`cameras:d${d}`, val);
+        } catch (err) {
           failed.push(d);
-          log.warn({ source: 'cameras', district: d, err: String(r.reason?.message ?? r.reason) }, 'district failed');
+          log.warn({ source: 'cameras', district: d, err: String((err as Error)?.message ?? err) }, 'district failed');
         }
-      });
-      if (failed.length === CAMERA_DISTRICTS.length && lastGood.size === 0) {
-        const r = results[0] as PromiseRejectedResult;
-        throw r.reason instanceof Error ? r.reason : new Error(String(r.reason));
       }
-      if (failed.length === CAMERA_DISTRICTS.length) throw new Error('all districts failed');
-
+      if (failed.length === targets.length && lastGood.size === 0) {
+        throw new Error(`Caltrans camera district${targets.length > 1 ? 's' : ''} ${targets.join(', ')} failed`);
+      }
       const fc = collect();
       if (failed.length) fc.note = `District${failed.length > 1 ? 's' : ''} ${failed.join(', ')} not updating`;
       return fc;

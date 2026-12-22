@@ -11,7 +11,7 @@
  * Levels were set from 14 days of real data (2026-12-14): routes never fell
  * below 99% of normal and probe answers never below 96.5%.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from '../runtime.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
 
 const API = process.env.IODA_API_URL || 'https://api.ioda.inetintel.cc.gatech.edu/v2';
@@ -133,7 +133,7 @@ export function openAlerts(alerts: IodaAlert[]): SmallNetwork[] {
     }));
 }
 
-export function internetSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function internetSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const headers = { 'User-Agent': userAgent, Accept: 'application/json' };
 
   /** IODA usually answers in under a second but sometimes stalls: give up after 12 s and try once more. */

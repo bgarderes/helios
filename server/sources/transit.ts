@@ -12,18 +12,18 @@
  *   vehicle positions (protobuf). Optional: without a key they are skipped and
  *   the row says so.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import { getEnv, isWorkerRuntime, withFetchSlot, type Logger } from '../runtime.ts';
 import { inArea } from '../geo.ts';
 import { decodeVehiclePositions, type RtVehicle } from './gtfsrt.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
 
-const METRO_API = process.env.METRO_API_URL || 'https://api.metro.net';
-const METRO_WS = METRO_API.replace(/^http/, 'ws');
-const AMTRAKER_URL = process.env.AMTRAKER_URL || 'https://api-v3.amtraker.com/v3/trains';
-const METROLINK_URL = process.env.METROLINK_URL || 'https://metrolink-gtfsrt.gbsdigital.us/feed/gtfsrt-vehicles';
-const MTS_URL = process.env.MTS_URL || 'https://realtime.sdmts.com/api/api/gtfs_realtime/vehicle-positions-for-agency/MTS.pb';
-const METROLINK_KEY = process.env.METROLINK_API_KEY || '';
-const MTS_KEY = process.env.MTS_API_KEY || '';
+const METRO_API = () => getEnv('METRO_API_URL') || 'https://api.metro.net';
+const METRO_WS = () => METRO_API().replace(/^http/, 'ws');
+const AMTRAKER_URL = () => getEnv('AMTRAKER_URL') || 'https://api-v3.amtraker.com/v3/trains';
+const METROLINK_URL = () => getEnv('METROLINK_URL') || 'https://metrolink-gtfsrt.gbsdigital.us/feed/gtfsrt-vehicles';
+const MTS_URL = () => getEnv('MTS_URL') || 'https://realtime.sdmts.com/api/api/gtfs_realtime/vehicle-positions-for-agency/MTS.pb';
+const metrolinkKey = () => getEnv('METROLINK_API_KEY') || '';
+const mtsKey = () => getEnv('MTS_API_KEY') || '';
 
 /** Positions older than this are dropped (vehicle off duty or lost signal). */
 const STALE_S = 10 * 60;
@@ -68,11 +68,11 @@ const routes: Record<Agency, { at: number; byKey: Map<string, MetroRoute> }> = {
   LACMTA_Rail: { at: 0, byKey: new Map() },
 };
 
-async function metroRoutes(agency: Agency, userAgent: string, log: FastifyBaseLogger) {
+async function metroRoutes(agency: Agency, userAgent: string, log: Logger) {
   const r = routes[agency];
   if (Date.now() - r.at < 24 * 3_600_000 && r.byKey.size) return r.byKey;
   try {
-    const list = await fetchJson<MetroRoute[]>(`${METRO_API}/${agency}/route_overview`, {
+    const list = await fetchJson<MetroRoute[]>(`${METRO_API()}/${agency}/route_overview`, {
       signal: AbortSignal.timeout(20_000),
       headers: { 'User-Agent': userAgent, Accept: 'application/json' },
     });
@@ -87,14 +87,29 @@ async function metroRoutes(agency: Agency, userAgent: string, log: FastifyBaseLo
 }
 
 /**
- * Connect, collect one full cycle of vehicle messages, disconnect. A cycle
- * is over when no message has arrived for `quietMs` after the first one.
+ * Connect, collect one full cycle of vehicle messages, disconnect. Uses
+ * `fetch(..., { headers: { Upgrade: 'websocket' } })` on Cloudflare Workers
+ * and standard `WebSocket` on Node.js.
  */
-function metroSnapshot(agency: Agency, signal: AbortSignal, quietMs = 800): Promise<Map<string, MetroMsg>> {
+async function metroSnapshot(agency: Agency, signal: AbortSignal, quietMs = 800): Promise<Map<string, MetroMsg>> {
+  let ws: WebSocket;
+  if (isWorkerRuntime()) {
+    const res = await withFetchSlot(() =>
+      fetch(`${METRO_API()}/ws/${agency}/vehicle_positions`, {
+        headers: { Upgrade: 'websocket' },
+        signal,
+      }),
+    );
+    const sock = (res as Response & { webSocket?: (WebSocket & { accept(): void }) | null }).webSocket;
+    if (!sock) throw new Error(`Metro WebSocket upgrade failed (HTTP ${res.status})`);
+    sock.accept();
+    ws = sock;
+  } else {
+    ws = new WebSocket(`${METRO_WS()}/ws/${agency}/vehicle_positions`);
+  }
   return new Promise((resolve, reject) => {
     const out = new Map<string, MetroMsg>();
-    const ws = new WebSocket(`${METRO_WS}/ws/${agency}/vehicle_positions`);
-    let quiet: NodeJS.Timeout | undefined;
+    let quiet: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
     const finish = (err?: Error) => {
       if (settled) return;
@@ -113,7 +128,7 @@ function metroSnapshot(agency: Agency, signal: AbortSignal, quietMs = 800): Prom
     const onAbort = () => finish(new Error('timed out'));
     const limit = setTimeout(() => finish(new Error('no vehicles received from Metro')), 25_000);
     signal.addEventListener('abort', onAbort);
-    ws.onmessage = (e) => {
+    const onMsg = (e: MessageEvent) => {
       try {
         const m = JSON.parse(String(e.data)) as MetroMsg;
         if (m?.id) out.set(m.id, m);
@@ -123,8 +138,15 @@ function metroSnapshot(agency: Agency, signal: AbortSignal, quietMs = 800): Prom
       clearTimeout(quiet);
       quiet = setTimeout(() => finish(), quietMs);
     };
-    ws.onerror = () => finish(new Error('Metro WebSocket error'));
-    ws.onclose = (e) => finish(new Error(`Metro WebSocket closed (${e.code})`));
+    if (isWorkerRuntime()) {
+      ws.addEventListener('message', onMsg);
+      ws.addEventListener('error', () => finish(new Error('Metro WebSocket error')));
+      ws.addEventListener('close', (e) => finish(new Error(`Metro WebSocket closed (${(e as CloseEvent).code})`)));
+    } else {
+      ws.onmessage = onMsg;
+      ws.onerror = () => finish(new Error('Metro WebSocket error'));
+      ws.onclose = (e) => finish(new Error(`Metro WebSocket closed (${e.code})`));
+    }
   });
 }
 
@@ -172,7 +194,7 @@ function metroFeatures(agency: Agency, msgs: Map<string, MetroMsg>, byKey: Map<s
 // ---------------------------------------------------------------- GTFS-RT (Metrolink, MTS)
 
 async function gtfsRt(url: string, init: RequestInit & { signal: AbortSignal }): Promise<RtVehicle[]> {
-  const res = await fetch(url, init);
+  const res = await withFetchSlot(() => fetch(url, init));
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).slice(0, 120);
     throw new Error(`HTTP ${res.status}${body ? `: ${body}` : ''}`);
@@ -184,7 +206,7 @@ async function gtfsRt(url: string, init: RequestInit & { signal: AbortSignal }):
 let mtsCache: { at: number; p: Promise<RtVehicle[]> } | null = null;
 function mtsVehicles(userAgent: string): Promise<RtVehicle[]> {
   if (mtsCache && Date.now() - mtsCache.at < 25_000) return mtsCache.p;
-  const p = gtfsRt(`${MTS_URL}?key=${encodeURIComponent(MTS_KEY)}`, {
+  const p = gtfsRt(`${MTS_URL()}?key=${encodeURIComponent(mtsKey())}`, {
     signal: AbortSignal.timeout(20_000),
     headers: { 'User-Agent': userAgent },
   });
@@ -239,7 +261,7 @@ function joinNotes(notes: string[]): string | undefined {
   return notes.length ? notes.join(' · ') : undefined;
 }
 
-function vehicleSource(rail: boolean, userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+function vehicleSource(rail: boolean, userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const agency: Agency = rail ? 'LACMTA_Rail' : 'LACMTA';
   let lastMetro: unknown[] = [];
   let lastMts: unknown[] = [];
@@ -248,34 +270,35 @@ function vehicleSource(rail: boolean, userAgent: string, log: FastifyBaseLogger)
     timeoutMs: 40_000,
     async fetch(signal): Promise<FeatureCollection> {
       const notes: string[] = [];
+      const hasMts = mtsKey() !== '';
       const [metro, mts] = await Promise.allSettled([
         (async () => {
           const byKey = await metroRoutes(agency, userAgent, log);
           return metroFeatures(agency, await metroSnapshot(agency, signal), byKey, rail);
         })(),
-        MTS_KEY ? mtsVehicles(userAgent).then((l) => mtsFeatures(l, rail)) : Promise.resolve(null),
+        hasMts ? mtsVehicles(userAgent).then((l) => mtsFeatures(l, rail)) : Promise.resolve(null),
       ]);
       if (metro.status === 'fulfilled') lastMetro = metro.value;
       else notes.push(`LA Metro: ${(metro.reason as Error)?.message ?? metro.reason}`);
       if (mts.status === 'fulfilled') lastMts = mts.value ?? [];
       else notes.push(`MTS: ${(mts.reason as Error)?.message ?? mts.reason}`);
-      if (metro.status === 'rejected' && (!MTS_KEY || mts.status === 'rejected')) {
+      if (metro.status === 'rejected' && (!hasMts || mts.status === 'rejected')) {
         throw metro.reason instanceof Error ? metro.reason : new Error(String(metro.reason));
       }
       const fc: FeatureCollection = { type: 'FeatureCollection', features: [...lastMetro, ...lastMts] };
       const note = joinNotes(notes);
       if (note) fc.note = note;
-      fc.detail = MTS_KEY ? 'LA Metro + San Diego MTS' : 'LA Metro only · San Diego MTS needs MTS_API_KEY (see README)';
+      fc.detail = hasMts ? 'LA Metro + San Diego MTS' : 'LA Metro only · San Diego MTS needs MTS_API_KEY (see README)';
       return fc;
     },
   };
 }
 
-export function busesSource(userAgent: string, log: FastifyBaseLogger) {
+export function busesSource(userAgent: string, log: Logger) {
   return vehicleSource(false, userAgent, log);
 }
 
-export function railSource(userAgent: string, log: FastifyBaseLogger) {
+export function railSource(userAgent: string, log: Logger) {
   return vehicleSource(true, userAgent, log);
 }
 
@@ -391,15 +414,16 @@ export function trainsSource(userAgent: string): Omit<SourceOptions, 'id'> {
       const notes: string[] = [];
       // Amtraker is ~1.2 MB for the whole country: every 2 minutes is plenty for long-distance trains.
       const amtrakDue = Date.now() - amtrak.at > 110_000;
+      const mlKey = metrolinkKey();
       const [a, m] = await Promise.allSettled([
         amtrakDue
-          ? fetchJson<Record<string, AmtrakTrain[]>>(AMTRAKER_URL, {
+          ? fetchJson<Record<string, AmtrakTrain[]>>(AMTRAKER_URL(), {
               signal,
               headers: { 'User-Agent': userAgent, Accept: 'application/json' },
             }).then(amtrakFeatures)
           : Promise.resolve(null),
-        METROLINK_KEY
-          ? gtfsRt(METROLINK_URL, { signal, headers: { 'X-Api-Key': METROLINK_KEY, 'User-Agent': userAgent } }).then(metrolinkFeatures)
+        mlKey
+          ? gtfsRt(METROLINK_URL(), { signal, headers: { 'X-Api-Key': mlKey, 'User-Agent': userAgent } }).then(metrolinkFeatures)
           : Promise.resolve(null),
       ]);
       if (a.status === 'fulfilled') {
@@ -408,13 +432,13 @@ export function trainsSource(userAgent: string): Omit<SourceOptions, 'id'> {
       if (m.status === 'fulfilled') {
         if (m.value) metrolink = m.value;
       } else notes.push(`Metrolink: ${(m.reason as Error)?.message ?? m.reason}`);
-      if (a.status === 'rejected' && amtrak.at === 0 && (!METROLINK_KEY || m.status === 'rejected')) {
+      if (a.status === 'rejected' && amtrak.at === 0 && (!mlKey || m.status === 'rejected')) {
         throw a.reason instanceof Error ? a.reason : new Error(String(a.reason));
       }
       const fc: FeatureCollection = { type: 'FeatureCollection', features: [...amtrak.features, ...metrolink] };
       const note = joinNotes(notes);
       if (note) fc.note = note;
-      fc.detail = METROLINK_KEY ? 'Amtrak + Metrolink' : 'Amtrak only · Metrolink needs METROLINK_API_KEY (see README)';
+      fc.detail = mlKey ? 'Amtrak + Metrolink' : 'Amtrak only · Metrolink needs METROLINK_API_KEY (see README)';
       return fc;
     },
   };

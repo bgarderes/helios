@@ -10,11 +10,12 @@
  * The source lists the frames; an image is made only when a browser asks.
  */
 import type { FastifyInstance } from 'fastify';
+import { getEnv } from '../runtime.ts';
 import { palettePng } from '../png.ts';
 import { forecast, LAST_HOUR, latestRun, RAIN_BOX, sample, type Patch } from './hrrr.ts';
 import { fetchPatiently, type FeatureCollection, type SourceOptions } from './source.ts';
 
-const WMS = process.env.RADAR_URL || 'https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows';
+const wmsUrl = () => getEnv('RADAR_URL') || 'https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows';
 const LAYER = 'conus_bref_qcd';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -77,7 +78,7 @@ async function radarImage(time: number, userAgent: string): Promise<Buffer> {
     service: 'WMS', version: '1.3.0', request: 'GetMap', layers: LAYER, styles: '', format: 'image/png', transparent: 'true',
     crs: 'EPSG:3857', bbox: [X0, Y0, X1, Y1].map((n) => n.toFixed(1)).join(','), width: String(width), height: String(heightFor(width)), time: new Date(time).toISOString(),
   });
-  const res = await fetchPatiently(`${WMS}?${q}`, { headers: { 'User-Agent': userAgent }, redirect: 'error' }, 15_000);
+  const res = await fetchPatiently(`${wmsUrl()}?${q}`, { headers: { 'User-Agent': userAgent }, redirect: 'error' }, 15_000);
   // Errors come back as XML with status 200.
   if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/png')) throw new Error(`radar image unavailable (${res.status})`);
   return Buffer.from(await res.arrayBuffer());
@@ -85,17 +86,35 @@ async function radarImage(time: number, userAgent: string): Promise<Buffer> {
 
 // ---------------------------------------------------------------- frames
 
-interface Frame {
+export interface RadarFrameMeta {
   id: string;
   time: number;
   forecast: boolean;
-  /** Forecast frames: start of the model run, and hours after it. */
   run?: number;
   hour?: number;
 }
-/** Every frame listed lately, so an image can only be asked for if it was offered. */
+type Frame = RadarFrameMeta;
 const offered = new Map<string, Frame>();
 const images = new Map<string, Promise<Buffer>>();
+
+export function getRadarFrame(id: string): RadarFrameMeta | undefined {
+  return offered.get(id);
+}
+
+/** Streamable past MRMS radar PNG fetch (for Cloudflare Worker zero-CPU proxy). */
+export async function fetchPastRadarResponse(time: number, userAgent: string): Promise<Response> {
+  const width = 1400;
+  const q = new URLSearchParams({
+    service: 'WMS', version: '1.3.0', request: 'GetMap', layers: LAYER, styles: '', format: 'image/png', transparent: 'true',
+    crs: 'EPSG:3857', bbox: [X0, Y0, X1, Y1].map((n) => n.toFixed(1)).join(','), width: String(width), height: String(heightFor(width)), time: new Date(time).toISOString(),
+  });
+  const res = await fetchPatiently(`${wmsUrl()}?${q}`, { headers: { 'User-Agent': userAgent }, redirect: 'error' }, 15_000);
+  if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/png')) {
+    await res.body?.cancel().catch(() => {});
+    return new Response(JSON.stringify({ error: 'rain image unavailable' }), { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  }
+  return new Response(res.body, { status: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=7200, immutable' } });
+}
 
 /** The newest image, and the ones closest to each full ten minutes before it. */
 export function pickPast(times: number[]): number[] {
@@ -110,7 +129,7 @@ export function pickPast(times: number[]): number[] {
 }
 
 async function pastFrames(userAgent: string, signal: AbortSignal): Promise<Frame[]> {
-  const res = await fetchPatiently(`${WMS}?service=WMS&version=1.3.0&request=GetCapabilities`, { headers: { 'User-Agent': userAgent } }, 8000, signal);
+  const res = await fetchPatiently(`${wmsUrl()}?service=WMS&version=1.3.0&request=GetCapabilities`, { headers: { 'User-Agent': userAgent } }, 8000, signal);
   if (!res.ok) throw new Error(`HTTP ${res.status} from NOAA radar`);
   const list = /<Dimension name="time"[^>]*>([^<]+)</.exec(await res.text())?.[1] ?? '';
   const times = list.split(',').map((s) => Date.parse(s.trim())).filter(Number.isFinite);
@@ -145,7 +164,12 @@ export function radarSource(userAgent: string): Omit<SourceOptions, 'id'> {
       const run = next.status === 'fulfilled' ? next.value[0]?.run : undefined;
       return {
         type: 'FeatureCollection',
-        features: frames.map(({ id, time, forecast: ahead }) => ({ type: 'Feature', id, geometry: null, properties: { id, time, forecast: ahead } })),
+        features: frames.map(({ id, time, forecast: ahead, run, hour }) => ({
+          type: 'Feature',
+          id,
+          geometry: null,
+          properties: { id, time, forecast: ahead, ...(ahead ? { run, hour } : {}) },
+        })),
         ...(note ? { note } : {}),
         ...(run ? { detail: `Forecast from the ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric' }).format(run)} model run` } : {}),
       };

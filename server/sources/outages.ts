@@ -10,7 +10,7 @@
  *   so they read 7-8 h early. Restore times, and the other utilities, are right.
  * - LADWP restore times have the same problem.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from '../runtime.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
 import { pacificOffsetMs, pacificWallToInstant } from '../time.ts';
@@ -148,7 +148,7 @@ export function parseLadwpWater(rows: ArcFeature[]): OutageFeature[] {
   });
 }
 
-export function outagesSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function outagesSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const headers = { 'User-Agent': userAgent, Accept: 'application/json' };
   const { west, south, east, north } = area.bbox;
 

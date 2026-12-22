@@ -15,7 +15,7 @@
  * These are thermal anomalies seen from orbit, not confirmed fires: the UI
  * labels them "satellite heat detections".
  */
-import type { FastifyBaseLogger } from 'fastify';
+import { getEnv, type Logger } from '../runtime.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
 import { checkDetections, type Detection, type Evidence } from '../firecheck.ts';
@@ -64,11 +64,12 @@ function parseCsv(text: string): Record<string, string>[] {
   });
 }
 
-export function firesSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
-  const key = process.env.FIRMS_MAP_KEY?.trim() ?? '';
+export function firesSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
+  const getKey = () => getEnv('FIRMS_MAP_KEY')?.trim() ?? '';
   const lastGood = new Map<string, FireFeature[]>();
 
   async function load(source: string, label: string, signal: AbortSignal): Promise<FireFeature[]> {
+    const key = getKey();
     const { south, north, west, east } = area.bbox;
     // The key is part of the path; it never appears in logs or errors below.
     const url = `${API_URL}/${encodeURIComponent(key)}/${source}/${west},${south},${east},${north}/${HISTORY_DAYS}`;
@@ -136,7 +137,7 @@ export function firesSource(userAgent: string, log: FastifyBaseLogger): Omit<Sou
   return {
     intervalMs: 15 * 60_000,
     timeoutMs: 90_000,
-    missingKey: () => (key ? null : 'Heat detections need FIRMS_MAP_KEY in .env (free NASA FIRMS MAP_KEY, see README).'),
+    missingKey: () => (getKey() ? null : 'Heat detections need FIRMS_MAP_KEY in .env (free NASA FIRMS MAP_KEY, see README).'),
     async fetch(signal) {
       const [results, { ev, missing }] = await Promise.all([
         Promise.allSettled(FIRMS_SOURCES.map(([s, label]) => load(s, label, signal))),

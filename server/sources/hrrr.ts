@@ -7,10 +7,11 @@
  * the few needed are downloaded. Each is cut to the box below and kept in
  * memory. Whole-region fields are read, so no saved place is ever sent out.
  */
+import { getEnv } from '../runtime.ts';
 import { readGrib, type Grid } from '../grib.ts';
 import { fetchPatiently } from './source.ts';
 
-const BASE = process.env.HRRR_URL || 'https://noaa-hrrr-bdp-pds.s3.amazonaws.com';
+const hrrrBase = () => getEnv('HRRR_URL') || 'https://noaa-hrrr-bdp-pds.s3.amazonaws.com';
 const HOUR = 3_600_000;
 /** The last hour that every run has. */
 export const LAST_HOUR = 18;
@@ -80,9 +81,9 @@ export function sample(p: Patch, lon: number, lat: number): number | null {
   return (v[i] * (1 - fx) + v[i + 1] * fx) * (1 - fy) + (v[i + p.nx] * (1 - fx) + v[i + p.nx + 1] * fx) * fy;
 }
 
-function fileUrl(run: number, hour: number): string {
+export function fileUrl(run: number, hour: number): string {
   const iso = new Date(run).toISOString();
-  return `${BASE}/hrrr.${iso.slice(0, 10).replaceAll('-', '')}/conus/hrrr.t${iso.slice(11, 13)}z.wrfsfcf${String(hour).padStart(2, '0')}.grib2`;
+  return `${hrrrBase()}/hrrr.${iso.slice(0, 10).replaceAll('-', '')}/conus/hrrr.t${iso.slice(11, 13)}z.wrfsfcf${String(hour).padStart(2, '0')}.grib2`;
 }
 
 let known: { run: number; checked: number } | null = null;

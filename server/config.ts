@@ -1,7 +1,8 @@
-import fs from 'node:fs';
 import path from 'node:path';
+import areaJson from '../config/area.json' with { type: 'json' };
+import { getEnv } from './runtime.ts';
 
-export const ROOT = path.resolve(import.meta.dirname, '..');
+export const ROOT = typeof import.meta.dirname === 'string' ? path.resolve(import.meta.dirname, '..') : '';
 
 export interface BBox {
   south: number;
@@ -17,12 +18,10 @@ export interface Area {
 }
 
 /** The one place the area of interest is defined: config/area.json */
-export const area: Area = JSON.parse(
-  fs.readFileSync(path.join(ROOT, 'config', 'area.json'), 'utf8'),
-);
+export const area: Area = areaJson as Area;
 
 function int(name: string, fallback: number): number {
-  const raw = process.env[name];
+  const raw = getEnv(name);
   if (raw === undefined || raw === '') return fallback;
   const n = Number.parseInt(raw, 10);
   if (!Number.isFinite(n)) throw new Error(`${name} must be an integer, got "${raw}"`);
@@ -30,18 +29,37 @@ function int(name: string, fallback: number): number {
 }
 
 export const config = {
-  host: process.env.HOST || '127.0.0.1',
-  port: int('PORT', 8787),
-  dataDir: path.resolve(ROOT, process.env.DATA_DIR || 'data'),
-  webDir: path.join(ROOT, 'dist', 'web'),
-  cookieSecure: process.env.COOKIE_SECURE === 'true',
-  trustProxy: process.env.TRUST_PROXY === 'true',
-  sessionTtlMs: int('SESSION_TTL_HOURS', 12) * 3_600_000,
-  logLevel: process.env.LOG_LEVEL || 'info',
-  /** Sent to public APIs. api.weather.gov asks for a way to contact the operator. */
+  get host() {
+    return getEnv('HOST') || '127.0.0.1';
+  },
+  get port() {
+    return int('PORT', 8787);
+  },
+  get dataDir() {
+    return ROOT ? path.resolve(ROOT, getEnv('DATA_DIR') || 'data') : 'data';
+  },
+  get webDir() {
+    return ROOT ? path.join(ROOT, 'dist', 'web') : 'dist/web';
+  },
+  get cookieSecure() {
+    return getEnv('COOKIE_SECURE') === 'true';
+  },
+  get trustProxy() {
+    return getEnv('TRUST_PROXY') === 'true';
+  },
+  get sessionTtlMs() {
+    return int('SESSION_TTL_HOURS', 12) * 3_600_000;
+  },
+  get logLevel() {
+    return getEnv('LOG_LEVEL') || 'info';
+  },
   /** Sent to api.weather.gov and USGS, which ask for contact details. */
-  userAgent: `Helios/0.5 (${process.env.NWS_CONTACT || 'personal non-commercial dashboard'})`,
+  get userAgent() {
+    return `Helios/0.5 (${getEnv('NWS_CONTACT') || 'personal non-commercial dashboard'})`;
+  },
   /** Sent to every other provider: no contact details. */
   userAgentPlain: 'Helios/0.5 (personal non-commercial dashboard)',
-  hasNwsContact: Boolean(process.env.NWS_CONTACT),
+  get hasNwsContact() {
+    return Boolean(getEnv('NWS_CONTACT'));
+  },
 };

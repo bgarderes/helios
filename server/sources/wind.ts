@@ -9,7 +9,7 @@
  *
  * Airports report every 5 to 60 minutes, RAWS once an hour.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from '../runtime.ts';
 import { inArea } from '../geo.ts';
 import { loadSea } from './buoys.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
@@ -107,7 +107,7 @@ export function parseIem(json: { data: IemRow[] }, kind: WindStation['kind'], no
   return out;
 }
 
-export function windSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function windSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const headers = { 'User-Agent': userAgent, Accept: 'application/json' };
   const lastGood = new Map<string, WindStation[]>();
   return {

@@ -172,7 +172,7 @@ export class PhoneAlerts {
     const part = (title: string, ...rows: (Node | null)[]) => [el('h3', { class: 'drawer__sub' }, title), ...rows.filter((r) => r !== null)];
     this.box.replaceChildren(
       s.problem ? el('p', { class: 'notify__problem' }, s.problem) : '',
-      this.check('enabled', 'Send messages to my phone', 'Alerts and the morning brief. Needs this computer on and awake, with the server running.', settings.enabled, (enabled) => void this.save({ enabled })),
+      this.check('enabled', 'Send messages to my phone', 'Alerts and the morning brief. Keeps running in the background while the server is online.', settings.enabled, (enabled) => void this.save({ enabled })),
       el('p', { class: 'field__error', role: 'alert' }, s.lastError && !s.problem ? `Last message failed: ${s.lastError}. It will be tried again.` : ''),
       el('div', { class: 'cam__actions place__actions' }, this.test('Send test', false), this.test('Send urgent test', true)),
       el('p', { class: 'drawer__note', role: 'status' }, this.message),

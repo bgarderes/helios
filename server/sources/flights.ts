@@ -12,7 +12,8 @@
  * low the poll interval stretches so the rest of the day's credits last.
  * On 429 the source waits X-Rate-Limit-Retry-After-Seconds.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from '../runtime.ts';
+import { getEnv } from '../runtime.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
 import type { FeatureCollection, SourceOptions } from './source.ts';
@@ -60,9 +61,9 @@ class HttpError extends Error {
   }
 }
 
-export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
-  const clientId = process.env.OPENSKY_CLIENT_ID?.trim() ?? '';
-  const clientSecret = process.env.OPENSKY_CLIENT_SECRET?.trim() ?? '';
+export function flightsSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
+  const getClientId = () => getEnv('OPENSKY_CLIENT_ID')?.trim() ?? '';
+  const getClientSecret = () => getEnv('OPENSKY_CLIENT_SECRET')?.trim() ?? '';
 
   let token: { value: string; expiresAt: number } | null = null;
   let creditsLeft: number | null = null;
@@ -74,7 +75,7 @@ export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<S
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': userAgent },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }),
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: getClientId(), client_secret: getClientSecret() }),
     });
     if (!res.ok) {
       token = null;
@@ -116,7 +117,7 @@ export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<S
     intervalMs: INTERVAL_MS,
     timeoutMs: 25_000,
     missingKey: () =>
-      clientId && clientSecret
+      getClientId() && getClientSecret()
         ? null
         : 'Flights need OPENSKY_CLIENT_ID and OPENSKY_CLIENT_SECRET in .env (free OpenSky API client, see README).',
     nextDelay: () => {

@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["./.cloudflare/types/index.d.ts", "@cloudflare/runtime-types"],
+    "lib": ["esnext", "webworker"],
+    "strict": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["worker", "shared", "server/runtime.ts", "server/config.ts", "server/geo.ts", "server/cache.ts", "server/history.ts", "server/firecheck.ts", "server/time.ts", "server/ratelimit.ts", "server/notify", "server/sources"]
+}
