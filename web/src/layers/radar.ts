@@ -155,7 +155,10 @@ export class RadarLayer extends DataLayer {
 
       if (this.clientHrrr && f.forecast) {
         void this.renderForecastBlob(f)
-          .catch(() => null)
+          .catch((err) => {
+            console.warn('Forecast frame failed:', f.id, err);
+            return null;
+          })
           .then((blobUrl) => {
             this.loading--;
             if (this.state.has(f.id)) {
