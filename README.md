@@ -95,7 +95,7 @@ so the login, places and history carry over.
 **Views.** Overview, Commute, Fire, Storm and Transit each switch on only the layers
 that fit. Layers sit in six groups; open a layer's arrow for its color key, update
 time and notes. Problems show without opening anything. Your choice is remembered in
-the browser. Zoomed out, minor CHP incidents, quakes under M2.5, outages under 100
+the browser; a layer added in an update starts on once if it belongs to the Overview. Zoomed out, minor CHP incidents, quakes under M2.5, outages under 100
 customers, fixed heat sources, river gauges below flood stage, cameras and buses stay hidden until you zoom in.
 
 **Now.** Up to 10 things that matter most, at most 3 per layer, scored by severity,

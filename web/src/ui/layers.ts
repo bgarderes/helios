@@ -94,7 +94,7 @@ export const GROUPS: { id: string; label: string; glyph: Glyph; color: string; l
 
 /** One-click layer sets. */
 export const VIEWS: { id: string; label: string; layers: LayerId[] }[] = [
-  { id: 'overview', label: 'Overview', layers: ['incidents', 'quakes', 'evac', 'calfire', 'fires', 'alerts', 'outages'] },
+  { id: 'overview', label: 'Overview', layers: ['radar', 'incidents', 'quakes', 'evac', 'calfire', 'perimeters', 'fires', 'alerts', 'outages'] },
   { id: 'commute', label: 'Commute', layers: ['traffic', 'incidents', 'closures', 'cameras'] },
   { id: 'fire', label: 'Fire', layers: ['evac', 'calfire', 'perimeters', 'fires', 'smoke', 'air', 'wind', 'alerts', 'webcams'] },
   { id: 'storm', label: 'Storm', layers: ['radar', 'evac', 'alerts', 'incidents', 'closures', 'outages', 'rivers', 'wind', 'buoys', 'webcams'] },
@@ -119,12 +119,17 @@ const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles
 const STORE = 'bw.menu';
 interface Saved {
   layers: LayerId[];
+  /** Every layer that existed when this was saved. */
+  known: string[];
   open: string[];
 }
+/** Layers added before `known` was saved: a browser without it has not been offered these. */
+const ADDED_LATER = ['radar', 'evac', 'perimeters'];
+
 function readSaved(): Partial<Saved> {
   try {
     const s = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Saved>;
-    return { ...(Array.isArray(s.layers) ? { layers: s.layers } : {}), ...(Array.isArray(s.open) ? { open: s.open } : {}) };
+    return { ...(Array.isArray(s.layers) ? { layers: s.layers } : {}), ...(Array.isArray(s.known) ? { known: s.known } : {}), ...(Array.isArray(s.open) ? { open: s.open } : {}) };
   } catch {
     return {};
   }
@@ -165,6 +170,9 @@ export class LayerPanel {
     this.onToggle = onToggle;
     const saved = readSaved();
     this.enabled = new Set(saved.layers ?? VIEWS[0].layers);
+    // A layer added since the last visit starts on, once, when it is part of the Overview.
+    const isNew = (id: LayerId) => (saved.known ? !saved.known.includes(id) : ADDED_LATER.includes(id));
+    if (saved.layers) for (const id of VIEWS[0].layers) if (isNew(id)) this.enabled.add(id);
 
     for (const v of VIEWS) {
       const b = make('button', 'seg__btn', v.label);
@@ -189,6 +197,7 @@ export class LayerPanel {
       list.append(box);
       this.groups.set(g.id, { box, count, warn });
     }
+    this.save();
     for (const id of this.rows.keys()) this.onToggle(id, this.enabled.has(id));
     this.refresh();
   }
@@ -258,7 +267,7 @@ export class LayerPanel {
   private save(): void {
     const open = [...this.groups].filter(([, g]) => g.box.open).map(([id]) => id);
     try {
-      localStorage.setItem(STORE, JSON.stringify({ layers: [...this.enabled], open } satisfies Saved));
+      localStorage.setItem(STORE, JSON.stringify({ layers: [...this.enabled], known: [...this.rows.keys()], open } satisfies Saved));
     } catch {
       /* private mode: the menu just starts fresh next time */
     }
