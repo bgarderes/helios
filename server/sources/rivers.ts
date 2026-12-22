@@ -9,7 +9,8 @@
  *
  * A gauge in both feeds becomes one marker. All readings are provisional.
  */
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
+import type { Logger } from '../runtime.ts';
 import { loadCache, saveCache } from '../cache.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
@@ -217,7 +218,7 @@ const UNCHECKED_MS = 30 * 60_000;
 /** What the history route may serve: the gauges on the map now. */
 const known = new Map<string, { lid: string | null; usgs: string | null; code: string; series: string | null }>();
 
-export function riversSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function riversSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const headers = { 'User-Agent': userAgent, Accept: 'application/json' };
   const NAMES = 'usgs-gauge-names';
   const info = new Map<string, SiteInfo>(Object.entries(loadCache<Record<string, SiteInfo>>(NAMES, 90 * 24 * HOUR_MS)?.value ?? {}));
@@ -334,6 +335,11 @@ async function loadHistory(id: string, userAgent: string): Promise<History> {
   const step = Math.ceil(points.length / MAX_POINTS);
   if (step > 1) points = points.filter((_, i) => (points.length - 1 - i) % step === 0);
   return { unit: g.lid || g.code === LEVEL ? 'ft' : 'cfs', points, stages };
+}
+
+export async function getRiverHistory(id: string, userAgent: string): Promise<History | null> {
+  if (!known.has(id)) return null;
+  return loadHistory(id, userAgent);
 }
 
 export function registerRiverHistory(app: FastifyInstance, userAgent: string): void {

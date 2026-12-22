@@ -1,4 +1,5 @@
 import type { Map as MlMap, MapGeoJSONFeature } from 'maplibre-gl';
+import { cropGrid, RADAR_PALETTE, readGrib, renderForecastPalette } from '../../../shared/grib';
 import { DataLayer, el, type Description, type FC } from './base';
 
 /** NOAA's radar colors. The server draws the forecast in the same ones. */
@@ -14,6 +15,8 @@ export interface RainFrame {
   id: string;
   time: number;
   forecast: boolean;
+  run?: number;
+  hour?: number;
 }
 type FrameState = 'waiting' | 'ready' | 'failed';
 
@@ -36,6 +39,9 @@ export class RadarLayer extends DataLayer {
   private shown: string | null = null;
   private beforeId: string | undefined;
   private corners: [[number, number], [number, number], [number, number], [number, number]] | null = null;
+  private box: { west: number; south: number; east: number; north: number } | null = null;
+  private clientHrrr = false;
+  private blobUrls = new Map<string, string>();
   private loading = 0;
 
   /** The frames, or how far they have loaded, changed. */
@@ -67,6 +73,11 @@ export class RadarLayer extends DataLayer {
     for (const [id, s] of this.state) {
       if (keep.has(id) && s !== 'failed') continue; // failed ones get another try
       this.state.delete(id);
+      const oldBlob = this.blobUrls.get(id);
+      if (oldBlob) {
+        URL.revokeObjectURL(oldBlob);
+        this.blobUrls.delete(id);
+      }
       if (this.map?.getLayer(`radar-${id}`)) {
         this.map.removeLayer(`radar-${id}`);
         this.map.removeSource(`radar-${id}`);
@@ -94,15 +105,46 @@ export class RadarLayer extends DataLayer {
       if (this.map.getLayer(`radar-${id}`)) this.map.setPaintProperty(`radar-${id}`, 'raster-opacity', this.visible && id === this.shown ? OPACITY : 0);
   }
 
+  private async renderForecastBlob(f: RainFrame): Promise<string | null> {
+    if (!this.box || f.run === undefined || f.hour === undefined) return null;
+    const res = await fetch(`/api/hrrr/slice?run=${encodeURIComponent(String(f.run))}&hour=${encodeURIComponent(String(f.hour))}&field=reflectivity`, {
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return null;
+    const patch = cropGrid(readGrib(new Uint8Array(await res.arrayBuffer())), this.box);
+    const { width, height, pixels } = renderForecastPalette(patch, 900, this.box);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const imgData = ctx.createImageData(width, height);
+    const out = imgData.data;
+    for (let i = 0; i < pixels.length; i++) {
+      const c = RADAR_PALETTE[pixels[i]];
+      const o = i * 4;
+      out[o] = c[0];
+      out[o + 1] = c[1];
+      out[o + 2] = c[2];
+      out[o + 3] = c[3];
+    }
+    ctx.putImageData(imgData, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return null;
+    return URL.createObjectURL(blob);
+  }
+
   private async load(): Promise<void> {
     if (!this.map || !this.visible || !this.frames.length) return;
     if (!this.corners) {
       const res = await fetch('/api/radar', { credentials: 'same-origin' }).catch(() => null);
       if (!res?.ok) return;
-      const { box: b } = (await res.json()) as { box: { west: number; south: number; east: number; north: number } };
+      const meta = (await res.json()) as { box: { west: number; south: number; east: number; north: number }; mode?: string };
+      const b = meta.box;
+      this.box = b;
+      this.clientHrrr = meta.mode === 'client-hrrr';
       this.corners = [[b.west, b.north], [b.east, b.north], [b.east, b.south], [b.west, b.south]];
     }
-    // The shown one first, then the past hour (quick), then forward in time.
     const now = this.nowIndex;
     const order = [...this.frames.filter((f) => f.id === this.shown), ...this.frames.slice(0, now + 1).reverse(), ...this.frames.slice(now + 1)];
     for (const f of order) {
@@ -110,11 +152,34 @@ export class RadarLayer extends DataLayer {
       if (this.state.has(f.id)) continue;
       this.state.set(f.id, 'waiting');
       this.loading++;
+
+      if (this.clientHrrr && f.forecast) {
+        void this.renderForecastBlob(f)
+          .catch((err) => {
+            console.warn('Forecast frame failed:', f.id, err);
+            return null;
+          })
+          .then((blobUrl) => {
+            this.loading--;
+            if (this.state.has(f.id)) {
+              if (blobUrl) {
+                this.blobUrls.set(f.id, blobUrl);
+                this.add(f.id, blobUrl);
+              }
+              this.state.set(f.id, blobUrl ? 'ready' : 'failed');
+              this.onChange?.();
+            } else if (blobUrl) {
+              URL.revokeObjectURL(blobUrl);
+            }
+            void this.load();
+          });
+        continue;
+      }
+
       const url = `/api/radar/${f.id}.png`;
       const img = new Image();
       const done = (ok: boolean) => {
         this.loading--;
-        // Dropped from the list while it loaded: forget it.
         if (this.state.has(f.id)) {
           if (ok) this.add(f.id, url);
           this.state.set(f.id, ok ? 'ready' : 'failed');
@@ -132,7 +197,8 @@ export class RadarLayer extends DataLayer {
     const map = this.map!;
     const name = `radar-${id}`;
     if (map.getSource(name)) return;
-    map.addSource(name, { type: 'image', url: `${location.origin}${url}`, coordinates: this.corners! });
+    const fullUrl = url.startsWith('blob:') ? url : `${location.origin}${url}`;
+    map.addSource(name, { type: 'image', url: fullUrl, coordinates: this.corners! });
     map.addLayer(
       {
         id: name,

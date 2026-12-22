@@ -1,35 +1,67 @@
 /**
- * Flights: OpenSky Network /states/all with the area's bounding box.
+ * Flights: OpenSky Network /states/all with automatic fallback to adsb.fi
+ * (free, no key, personal/non-commercial, 1 req/s limit) when OpenSky
+ * credentials are missing or OpenSky is unreachable (e.g. HTTP 522 from
+ * Cloudflare egress IPs).
+ *
  * https://openskynetwork.github.io/opensky-api/rest.html
+ * https://opendata.adsb.fi/
  *
- * Auth is the OAuth2 client-credentials flow (basic auth is no longer
- * accepted). The token lasts 30 minutes and is cached in memory, renewed a
- * minute before it expires or after a 401.
- *
- * Credits: the box is about 20 square degrees, so each call costs 1 credit.
- * One call every 30 s is 2,880 a day, under the 4,000 a free account gets.
- * The remaining balance comes back in X-Rate-Limit-Remaining; when it runs
- * low the poll interval stretches so the rest of the day's credits last.
- * On 429 the source waits X-Rate-Limit-Retry-After-Seconds.
+ * OpenSky auth is OAuth2 client-credentials (token lasts 30 min, cached in
+ * memory). The box is ~20 sq deg (1 credit/call; 2,880/day at 30 s vs 4,000
+ * free quota). On 5xx/network failure, OpenSky cools down for 15 min so polls
+ * go straight to adsb.fi without stalling.
  */
-import type { FastifyBaseLogger } from 'fastify';
+import type { Logger } from '../runtime.ts';
+import { getEnv } from '../runtime.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
 import type { FeatureCollection, SourceOptions } from './source.ts';
 
-const TOKEN_URL =
-  process.env.OPENSKY_AUTH_URL ||
+const tokenUrl = () =>
+  getEnv('OPENSKY_AUTH_URL') ||
   'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
-const API_URL = process.env.OPENSKY_API_URL || 'https://opensky-network.org/api';
+const apiUrl = () => getEnv('OPENSKY_API_URL') || 'https://opensky-network.org/api';
+const adsbFiBase = () => getEnv('ADSB_FI_URL') || 'https://opendata.adsb.fi/api/v2';
 
 const INTERVAL_MS = 30_000;
 /** Keep this many credits back; below it, polls spread out over the rest of the UTC day. */
 const RESERVE = 100;
 /** Positions older than this (relative to the response time) are dropped. */
 const MAX_POSITION_AGE_S = 120;
+/** Skip OpenSky retries for 15 min after a 5xx/timeout/network failure. */
+const OPENSKY_COOLDOWN_MS = 15 * 60_000;
 
 const M_TO_FT = 3.28084;
 const MS_TO_KT = 1.943844;
+
+const ADSB_CATEGORY: Record<string, number> = {
+  A1: 2, A2: 3, A3: 4, A4: 5, A5: 6, A6: 7, A7: 8,
+  B1: 9, B2: 10, B3: 11, B4: 12, B6: 14, B7: 15,
+  C1: 16, C2: 17, C3: 18,
+};
+
+interface AdsbFiAircraft {
+  hex?: string;
+  type?: string;
+  flight?: string;
+  r?: string;
+  t?: string;
+  desc?: string;
+  ownOp?: string;
+  alt_baro?: number | 'ground';
+  alt_geom?: number;
+  gs?: number;
+  track?: number;
+  baro_rate?: number;
+  geom_rate?: number;
+  squawk?: string;
+  category?: string;
+  lat?: number;
+  lon?: number;
+  seen_pos?: number;
+  seen?: number;
+}
 
 type StateVector = [
   icao24: string,
@@ -60,21 +92,22 @@ class HttpError extends Error {
   }
 }
 
-export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
-  const clientId = process.env.OPENSKY_CLIENT_ID?.trim() ?? '';
-  const clientSecret = process.env.OPENSKY_CLIENT_SECRET?.trim() ?? '';
+export function flightsSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
+  const getClientId = () => getEnv('OPENSKY_CLIENT_ID')?.trim() ?? '';
+  const getClientSecret = () => getEnv('OPENSKY_CLIENT_SECRET')?.trim() ?? '';
 
   let token: { value: string; expiresAt: number } | null = null;
   let creditsLeft: number | null = null;
   let waitMs: number | null = null;
+  let openSkyRetryAt = 0;
 
   async function getToken(signal: AbortSignal, force = false): Promise<string> {
     if (!force && token && Date.now() < token.expiresAt - 60_000) return token.value;
-    const res = await fetch(TOKEN_URL, {
+    const res = await fetch(tokenUrl(), {
       method: 'POST',
       signal,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': userAgent },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }),
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: getClientId(), client_secret: getClientSecret() }),
     });
     if (!res.ok) {
       token = null;
@@ -97,14 +130,138 @@ export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<S
       lomax: String(east),
       extended: '1', // adds the aircraft category
     });
-    return fetch(`${API_URL}/states/all?${params}`, {
+    return fetch(`${apiUrl()}/states/all?${params}`, {
       signal,
       headers: { Authorization: `Bearer ${bearer}`, 'User-Agent': userAgent, Accept: 'application/json' },
     });
   }
 
+  async function fetchOpenSky(signal: AbortSignal): Promise<FeatureCollection> {
+    let res = await getStates(signal, await getToken(signal));
+    if (res.status === 401) {
+      await res.body?.cancel();
+      res = await getStates(signal, await getToken(signal, true));
+    }
+
+    const remaining = Number(res.headers.get('x-rate-limit-remaining'));
+    if (res.headers.has('x-rate-limit-remaining') && Number.isFinite(remaining)) creditsLeft = remaining;
+
+    if (res.status === 429) {
+      await res.body?.cancel();
+      const retry = Number(res.headers.get('x-rate-limit-retry-after-seconds'));
+      const cooldown = Number.isFinite(retry) && retry > 0 ? retry * 1000 : 3_600_000;
+      openSkyRetryAt = Date.now() + cooldown;
+      creditsLeft = 0;
+      throw new HttpError(429, `OpenSky credits used up; next try in ${Math.round(cooldown / 60_000)} min`);
+    }
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 200);
+      throw new HttpError(res.status, `HTTP ${res.status} from OpenSky${body ? `: ${body}` : ''}`);
+    }
+
+    const json = (await res.json()) as { time: number; states: StateVector[] | null };
+    const features = [];
+    for (const s of json.states ?? []) {
+      const [icao24, callsign, country, timePos, lastContact, lon, lat, baro, onGround, vel, track, vrate] = s;
+      if (lon === null || lat === null || !inArea(lon, lat)) continue;
+      if (timePos !== null && json.time - timePos > MAX_POSITION_AGE_S) continue;
+      const altM = s[13] ?? baro; // geometric altitude when available
+      features.push({
+        type: 'Feature',
+        id: icao24,
+        geometry: { type: 'Point', coordinates: [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5] },
+        properties: {
+          id: icao24,
+          source: 'opensky',
+          callsign: callsign?.trim() || null,
+          country,
+          altFt: altM === null ? null : Math.round(altM * M_TO_FT),
+          baroFt: baro === null ? null : Math.round(baro * M_TO_FT),
+          onGround,
+          speedKt: vel === null ? null : Math.round(vel * MS_TO_KT),
+          track: track ?? 0,
+          hasTrack: track !== null,
+          vrateFpm: vrate === null ? null : Math.round((vrate * M_TO_FT * 60) / 10) * 10,
+          squawk: s[14],
+          posSource: s[16],
+          category: s[17] ?? 0,
+          seen: (timePos ?? lastContact) * 1000,
+        },
+      });
+    }
+    const fc: FeatureCollection = { type: 'FeatureCollection', features };
+    if (creditsLeft !== null) {
+      fc.detail = `OpenSky credits left today: ${creditsLeft.toLocaleString('en-US')}`;
+      if (creditsLeft <= RESERVE * 2) fc.note = `Low on OpenSky credits (${creditsLeft} left): updating less often`;
+    }
+    return fc;
+  }
+
+  async function fetchAdsbFi(signal: AbortSignal, reason?: string): Promise<FeatureCollection> {
+    const centerLat = (area.bbox.south + area.bbox.north) / 2;
+    const centerLon = (area.bbox.west + area.bbox.east) / 2;
+    const dLatNm = ((area.bbox.north - area.bbox.south) / 2) * 60;
+    const dLonNm = ((area.bbox.east - area.bbox.west) / 2) * Math.cos((centerLat * Math.PI) / 180) * 60;
+    const radiusNm = Math.min(250, Math.ceil(Math.hypot(dLatNm, dLonNm) + 5));
+    const url = `${adsbFiBase()}/lat/${centerLat.toFixed(3)}/lon/${centerLon.toFixed(3)}/dist/${radiusNm}`;
+    const res = await fetch(url, {
+      signal,
+      redirect: 'error',
+      headers: { 'User-Agent': userAgent, Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const body = (await res.text().catch(() => '')).slice(0, 200);
+      throw new Error(`HTTP ${res.status} from adsb.fi${body ? `: ${body}` : ''}`);
+    }
+    const json = (await res.json()) as { now?: number; aircraft?: AdsbFiAircraft[] };
+    const nowMs = typeof json.now === 'number' && Number.isFinite(json.now) ? json.now * 1000 : Date.now();
+    const features = [];
+    for (const a of json.aircraft ?? []) {
+      const icao = a.hex?.trim().toLowerCase();
+      if (!icao || typeof a.lon !== 'number' || typeof a.lat !== 'number' || !inArea(a.lon, a.lat)) continue;
+      const ageS = Math.max(0, Number(a.seen_pos ?? a.seen ?? 0));
+      if (!Number.isFinite(ageS) || ageS > MAX_POSITION_AGE_S) continue;
+      const onGround = a.alt_baro === 'ground';
+      const baroFt = typeof a.alt_baro === 'number' && Number.isFinite(a.alt_baro) ? Math.round(a.alt_baro) : null;
+      const altFt = onGround ? null : typeof a.alt_geom === 'number' && Number.isFinite(a.alt_geom) ? Math.round(a.alt_geom) : baroFt;
+      const vr = typeof a.baro_rate === 'number' ? a.baro_rate : typeof a.geom_rate === 'number' ? a.geom_rate : null;
+      const posSource = a.type === 'mlat' ? 2 : a.type?.startsWith('tisb') ? 1 : 0;
+      features.push({
+        type: 'Feature',
+        id: icao,
+        geometry: { type: 'Point', coordinates: [Math.round(a.lon * 1e5) / 1e5, Math.round(a.lat * 1e5) / 1e5] },
+        properties: {
+          id: icao,
+          source: 'adsb.fi',
+          callsign: a.flight?.trim() || null,
+          country: null,
+          registration: a.r?.trim() || null,
+          operator: a.ownOp?.trim() || null,
+          typeDesc: a.desc?.trim() || a.t?.trim() || null,
+          altFt,
+          baroFt,
+          onGround,
+          speedKt: typeof a.gs === 'number' && Number.isFinite(a.gs) ? Math.round(a.gs) : null,
+          track: typeof a.track === 'number' && Number.isFinite(a.track) ? a.track : 0,
+          hasTrack: typeof a.track === 'number' && Number.isFinite(a.track),
+          vrateFpm: vr === null || !Number.isFinite(vr) ? null : Math.round(vr / 10) * 10,
+          squawk: a.squawk?.trim() || null,
+          posSource,
+          category: (a.category && ADSB_CATEGORY[a.category]) || 0,
+          seen: Math.round(nowMs - ageS * 1000),
+        },
+      });
+    }
+    return {
+      type: 'FeatureCollection',
+      features,
+      detail: reason ? `Live positions via adsb.fi (${reason})` : 'Live positions via adsb.fi',
+    };
+  }
+
   /** Spread the remaining credits over what is left of the UTC day (OpenSky's daily refill). */
   function budgetDelay(): number | null {
+    if (Date.now() < openSkyRetryAt) return null;
     if (creditsLeft === null || creditsLeft > RESERVE * 2) return null;
     const now = new Date();
     const msToMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime();
@@ -115,72 +272,30 @@ export function flightsSource(userAgent: string, log: FastifyBaseLogger): Omit<S
   return {
     intervalMs: INTERVAL_MS,
     timeoutMs: 25_000,
-    missingKey: () =>
-      clientId && clientSecret
-        ? null
-        : 'Flights need OPENSKY_CLIENT_ID and OPENSKY_CLIENT_SECRET in .env (free OpenSky API client, see README).',
     nextDelay: () => {
       const w = waitMs;
       waitMs = null;
       return Math.max(w ?? 0, budgetDelay() ?? 0) || null;
     },
     async fetch(signal) {
-      let res = await getStates(signal, await getToken(signal));
-      if (res.status === 401) {
-        await res.body?.cancel();
-        res = await getStates(signal, await getToken(signal, true));
+      const hasOpenSky = Boolean(getClientId() && getClientSecret());
+      if (hasOpenSky && Date.now() >= openSkyRetryAt) {
+        try {
+          return await fetchOpenSky(signal);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isBadCreds = err instanceof HttpError && (err.status === 400 || err.status === 401);
+          if (isBadCreds) {
+            log.warn({ source: 'flights', err: msg }, 'OpenSky rejected credentials; falling back to adsb.fi');
+            openSkyRetryAt = Date.now() + OPENSKY_COOLDOWN_MS;
+          } else if (!(err instanceof HttpError && err.status === 429)) {
+            log.warn({ source: 'flights', err: msg }, 'OpenSky unreachable; falling back to adsb.fi');
+            openSkyRetryAt = Date.now() + OPENSKY_COOLDOWN_MS;
+          }
+          return fetchAdsbFi(signal, 'OpenSky unavailable');
+        }
       }
-
-      const remaining = Number(res.headers.get('x-rate-limit-remaining'));
-      if (res.headers.has('x-rate-limit-remaining') && Number.isFinite(remaining)) creditsLeft = remaining;
-
-      if (res.status === 429) {
-        await res.body?.cancel();
-        const retry = Number(res.headers.get('x-rate-limit-retry-after-seconds'));
-        waitMs = Number.isFinite(retry) && retry > 0 ? retry * 1000 : 3_600_000;
-        creditsLeft = 0;
-        throw new Error(`OpenSky credits used up; next try in ${Math.round(waitMs / 60_000)} min`);
-      }
-      if (!res.ok) {
-        const body = (await res.text().catch(() => '')).slice(0, 200);
-        throw new Error(`HTTP ${res.status} from OpenSky${body ? `: ${body}` : ''}`);
-      }
-
-      const json = (await res.json()) as { time: number; states: StateVector[] | null };
-      const features = [];
-      for (const s of json.states ?? []) {
-        const [icao24, callsign, country, timePos, lastContact, lon, lat, baro, onGround, vel, track, vrate] = s;
-        if (lon === null || lat === null || !inArea(lon, lat)) continue;
-        if (timePos !== null && json.time - timePos > MAX_POSITION_AGE_S) continue;
-        const altM = s[13] ?? baro; // geometric altitude when available
-        features.push({
-          type: 'Feature',
-          id: icao24,
-          geometry: { type: 'Point', coordinates: [Math.round(lon * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5] },
-          properties: {
-            id: icao24,
-            callsign: callsign?.trim() || null,
-            country,
-            altFt: altM === null ? null : Math.round(altM * M_TO_FT),
-            baroFt: baro === null ? null : Math.round(baro * M_TO_FT),
-            onGround,
-            speedKt: vel === null ? null : Math.round(vel * MS_TO_KT),
-            track: track ?? 0,
-            hasTrack: track !== null,
-            vrateFpm: vrate === null ? null : Math.round((vrate * M_TO_FT * 60) / 10) * 10,
-            squawk: s[14],
-            posSource: s[16],
-            category: s[17] ?? 0,
-            seen: (timePos ?? lastContact) * 1000,
-          },
-        });
-      }
-      const fc: FeatureCollection = { type: 'FeatureCollection', features };
-      if (creditsLeft !== null) {
-        fc.detail = `OpenSky credits left today: ${creditsLeft.toLocaleString('en-US')}`;
-        if (creditsLeft <= RESERVE * 2) fc.note = `Low on OpenSky credits (${creditsLeft} left): updating less often`;
-      }
-      return fc;
+      return fetchAdsbFi(signal, hasOpenSky ? 'OpenSky cooling down' : undefined);
     },
   };
 }

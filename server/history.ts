@@ -3,17 +3,19 @@
  * same time of day on earlier days of the same type (weekday or weekend).
  * Only totals are stored, no events and no positions.
  */
-import { db } from './db.ts';
+import { getDb } from './runtime.ts';
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS history (
-    metric TEXT    NOT NULL,
-    hour   INTEGER NOT NULL, -- epoch hours
-    total  REAL    NOT NULL,
-    n      INTEGER NOT NULL,
-    PRIMARY KEY (metric, hour)
-  );
-`);
+export function initHistorySchema(): void {
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS history (
+      metric TEXT    NOT NULL,
+      hour   INTEGER NOT NULL, -- epoch hours
+      total  REAL    NOT NULL,
+      n      INTEGER NOT NULL,
+      PRIMARY KEY (metric, hour)
+    );
+  `);
+}
 
 const HOUR_MS = 3_600_000;
 const KEEP_DAYS = 60;
@@ -64,27 +66,27 @@ export function compare(def: MetricDef, now: number, at: number, rows: { hour: n
   if (days.length < DAYS_NEEDED) return { ...base, normal: null, unusual: false };
   const mid = days.length >> 1;
   const normal = days.length % 2 ? days[mid] : (days[mid - 1] + days[mid]) / 2;
-  // Well above the median, and above every earlier day too.
   const unusual = now >= normal * 1.5 && now - normal >= def.minRise && now > days[days.length - 1];
   return { ...base, normal, unusual };
 }
 
-const add = db.prepare('INSERT INTO history (metric, hour, total, n) VALUES (?, ?, ?, 1) ON CONFLICT(metric, hour) DO UPDATE SET total = total + excluded.total, n = n + 1');
 const latest = new Map<string, number>();
 
 export function record(metric: string, value: number): void {
   latest.set(metric, value);
-  add.run(metric, Math.floor(Date.now() / HOUR_MS), value);
+  getDb()
+    .prepare('INSERT INTO history (metric, hour, total, n) VALUES (?, ?, ?, 1) ON CONFLICT(metric, hour) DO UPDATE SET total = total + excluded.total, n = n + 1')
+    .run(metric, Math.floor(Date.now() / HOUR_MS), value);
 }
 
 export function baselines(): Baseline[] {
-  const rows = db.prepare('SELECT hour, total / n AS value FROM history WHERE metric = ?');
+  const stmt = getDb().prepare('SELECT hour, total / n AS value FROM history WHERE metric = ?');
   return METRICS.flatMap((m) => {
     const now = latest.get(m.id);
-    return now === undefined ? [] : [compare(m, now, Date.now(), rows.all(m.id) as { hour: number; value: number }[])];
+    return now === undefined ? [] : [compare(m, now, Date.now(), stmt.all(m.id) as { hour: number; value: number }[])];
   });
 }
 
 export function pruneHistory(): void {
-  db.prepare('DELETE FROM history WHERE hour < ?').run(Math.floor(Date.now() / HOUR_MS) - KEEP_DAYS * 24);
+  getDb().prepare('DELETE FROM history WHERE hour < ?').run(Math.floor(Date.now() / HOUR_MS) - KEEP_DAYS * 24);
 }

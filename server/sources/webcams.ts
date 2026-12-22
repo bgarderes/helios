@@ -18,7 +18,8 @@
  * the drawer, passed straight through, and never stored.
  */
 import { Readable } from 'node:stream';
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { FastifyInstance } from 'fastify';
+import { getEnv, type Logger } from '../runtime.ts';
 import { area } from '../config.ts';
 import { inArea } from '../geo.ts';
 import { usgsName } from './rivers.ts';
@@ -62,7 +63,7 @@ interface Site {
   cams: Cam[];
 }
 
-const key = () => process.env.WINDY_WEBCAMS_KEY?.trim() ?? '';
+const key = () => getEnv('WINDY_WEBCAMS_KEY')?.trim() ?? '';
 
 /** Ids on the current lists; the image route serves nothing else. NDBC ids map to their picture file. */
 const known = new Map<string, string | null>();
@@ -209,7 +210,7 @@ async function loadWindy(userAgent: string, signal: AbortSignal): Promise<WindyC
   return all;
 }
 
-export function webcamsSource(userAgent: string, log: FastifyBaseLogger): Omit<SourceOptions, 'id'> {
+export function webcamsSource(userAgent: string, log: Logger): Omit<SourceOptions, 'id'> {
   const headers = { 'User-Agent': userAgent, Accept: 'application/json' };
   const lastGood = new Map<string, { sites: Site[]; files?: Map<string, string> }>();
   let windy: { at: number; list: WindyCam[] } | null = null;
@@ -328,6 +329,34 @@ async function fetchWindy(id: string, userAgent: string, signal: AbortSignal): P
   const ok = (url.protocol === 'https:' && url.hostname.endsWith('.windy.com')) || sameHost(url, WINDY);
   if (!ok) throw new Error('unexpected image host');
   return { res: await fetch(url, { signal, headers: { 'User-Agent': userAgent }, redirect: 'error' }), time: Date.parse(cam.lastUpdatedOn) || null };
+}
+
+export async function fetchWebcamImage(id: string, userAgent: string, signal: AbortSignal): Promise<Response> {
+  if (!known.has(id)) return new Response(JSON.stringify({ error: 'unknown camera' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
+  const init = { signal, headers: { 'User-Agent': userAgent } };
+  let pic: Picture;
+  try {
+    if (id.startsWith('a-')) pic = await fetchAlertca(id.slice(2), init);
+    else if (id.startsWith('r-')) pic = await fetchUsgsCam(id.slice(2), init);
+    else if (id.startsWith('w-')) pic = await fetchWindy(id.slice(2), userAgent, signal);
+    else {
+      const file = known.get(id)!;
+      pic = { res: await fetch(`${NDBC}/images/buoycam/${file}`, { ...init, redirect: 'error' }), time: buoyImageTime(file) };
+    }
+  } catch {
+    return new Response(JSON.stringify({ error: 'camera unreachable' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+  }
+  const { res, time } = pic;
+  const type = res.headers.get('content-type') ?? '';
+  const length = Number(res.headers.get('content-length') ?? 0);
+  if (!res.ok || !/^image\/(jpeg|png|webp)\b/.test(type) || !res.body || length > MAX_IMAGE) {
+    await res.body?.cancel().catch(() => {});
+    return new Response(JSON.stringify({ error: `camera image unavailable (${res.status})` }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+  }
+  const headers = new Headers({ 'Content-Type': type, 'Cache-Control': 'no-store' });
+  if (time) headers.set('X-Picture-Time', String(time));
+  if (length) headers.set('Content-Length', String(length));
+  return new Response(res.body, { status: 200, headers });
 }
 
 export function registerWebcamProxy(app: FastifyInstance, userAgent: string): void {

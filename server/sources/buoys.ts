@@ -2,18 +2,15 @@
  * Sea conditions from NOAA's National Data Buoy Center: latest observations
  * of every station in one text file, public domain, no key.
  * https://www.ndbc.noaa.gov/faq/rt_data_access.shtml
- *
- * Stations that measure waves or water temperature are the Buoys layer.
- * Harbor stations with only wind go to the Wind layer (wind.ts).
  */
 import { loadCache, saveCache } from '../cache.ts';
 import { inArea } from '../geo.ts';
+import { getEnv, hasDb, withFetchSlot } from '../runtime.ts';
 import type { FeatureCollection, SourceOptions } from './source.ts';
 
-const NDBC = process.env.NDBC_URL || 'https://www.ndbc.noaa.gov';
+const ndbcBase = () => getEnv('NDBC_URL') || 'https://www.ndbc.noaa.gov';
 const HOUR_MS = 3_600_000;
 const MAX_AGE_MS = 3 * HOUR_MS;
-/** Both layers read the same file: one download serves both. */
 const SHARE_MS = 4 * 60_000;
 const NAMES_MS = 7 * 24 * HOUR_MS;
 
@@ -25,16 +22,13 @@ export interface SeaStation {
   time: number;
   waveFt: number | null;
   periodS: number | null;
-  /** Degrees the waves come from. */
   waveDir: number | null;
   waterF: number | null;
   airF: number | null;
   windMph: number | null;
   gustMph: number | null;
-  /** Degrees the wind comes from. */
   windDir: number | null;
   pressureHpa: number | null;
-  /** Measures the sea, not only the wind. */
   sea: boolean;
 }
 
@@ -48,7 +42,6 @@ export function parseObs(text: string, now: number): Omit<SeaStation, 'name'>[] 
     if (i < 0) throw new Error(`NDBC file has no ${name} column`);
     return i;
   };
-  // "mm" is minutes, "MM" is month.
   const [stn, lat, lon, yy, mo, dd, hh, mi] = ['STN', 'LAT', 'LON', 'YYYY', 'MM', 'DD', 'hh', 'mm'].map(col);
   const c = { wdir: col('WDIR'), wspd: col('WSPD'), gst: col('GST'), wvht: col('WVHT'), dpd: col('DPD'), mwd: col('MWD'), pres: col('PRES'), atmp: col('ATMP'), wtmp: col('WTMP') };
   const out: Omit<SeaStation, 'name'>[] = [];
@@ -91,8 +84,8 @@ export function parseStationNames(xml: string): Record<string, string> {
     out[id.toUpperCase()] = name
       .trim()
       .replace(/&(amp|quot|apos|lt|gt);/g, (_m, e: string) => ENTITIES[e])
-      .replace(/^[0-9]{7}\s*-\s*/, '') // tide station number
-      .replace(/\s*\(\d+\)$/, '') // CDIP number
+      .replace(/^[0-9]{7}\s*-\s*/, '')
+      .replace(/\s*\(\d+\)$/, '')
       .replace(/,\s*CA$/, '')
       .replace(/\b(SAN|[A-Z]{4,})\b/g, (w) => w[0] + w.slice(1).toLowerCase())
       .replace(/\s+/g, ' ')
@@ -102,26 +95,27 @@ export function parseStationNames(xml: string): Record<string, string> {
 }
 
 const CACHE = 'ndbc-names';
-let names: { at: number; value: Record<string, string> } | null = loadCache<Record<string, string>>(CACHE, 365 * 24 * HOUR_MS);
+let names: { at: number; value: Record<string, string> } | null = null;
 let shared: { at: number; data: Promise<SeaStation[]> } | null = null;
 
 async function load(userAgent: string): Promise<SeaStation[]> {
+  if (!names && hasDb()) names = loadCache<Record<string, string>>(CACHE, 365 * 24 * HOUR_MS);
   const init = () => ({ signal: AbortSignal.timeout(40_000), headers: { 'User-Agent': userAgent } });
   const text = async (url: string) => {
-    const res = await fetch(url, init());
+    const res = await withFetchSlot(() => fetch(url, init()));
     if (!res.ok) throw new Error(`HTTP ${res.status} from NDBC`);
     return res.text();
   };
   if (!names || Date.now() - names.at > NAMES_MS) {
     try {
-      const value = parseStationNames(await text(`${NDBC}/activestations.xml`));
+      const value = parseStationNames(await text(`${ndbcBase()}/activestations.xml`));
       names = { at: Date.now(), value };
       saveCache(CACHE, value);
     } catch {
       /* names are a nicety: the station number stands in, next poll tries again */
     }
   }
-  const obs = parseObs(await text(`${NDBC}/data/latest_obs/latest_obs.txt`), Date.now());
+  const obs = parseObs(await text(`${ndbcBase()}/data/latest_obs/latest_obs.txt`), Date.now());
   return obs.map((s) => ({ ...s, name: names?.value[s.id.toUpperCase()] ?? `Station ${s.id}` }));
 }
 

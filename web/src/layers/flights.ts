@@ -152,6 +152,7 @@ export class FlightsLayer extends DataLayer {
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
     const name = (p.callsign as string | null) || String(p.id).toUpperCase();
 
+    const isAdsbFi = p.source === 'adsb.fi';
     const vr = typeof p.vrateFpm === 'number' ? p.vrateFpm : null;
     const rows: [string, string][] = [
       ['Altitude', p.onGround === true || p.onGround === 'true' ? 'On the ground' : fmtNum(p.altFt, 'ft')],
@@ -159,8 +160,13 @@ export class FlightsLayer extends DataLayer {
       ['Heading', p.hasTrack === true || p.hasTrack === 'true' ? `${Math.round(Number(p.track))}°` : '—'],
       ['Vertical rate', vr === null ? '—' : vr === 0 ? 'Level' : `${vr > 0 ? '▲' : '▼'} ${Math.abs(vr).toLocaleString('en-US')} ft/min`],
       ['Squawk', p.squawk ? (SQUAWK_TEXT[String(p.squawk)] ?? String(p.squawk)) : '—'],
-      ['Aircraft type', CATEGORY[Number(p.category)] ?? 'Not reported'],
-      ['Registered in', String(p.country ?? '—')],
+      ['Aircraft type', (p.typeDesc as string | null) || CATEGORY[Number(p.category)] || 'Not reported'],
+      ...(isAdsbFi
+        ? ([
+            ['Registration', String(p.registration ?? '—')],
+            ['Operator', String(p.operator ?? '—')],
+          ] as [string, string][])
+        : ([['Registered in', String(p.country ?? '—')]] as [string, string][])),
       ['ICAO address', String(p.id).toUpperCase()],
       ['Position', `${lat.toFixed(3)}, ${lon.toFixed(3)} · ${POS_SOURCE[Number(p.posSource)] ?? '—'}`],
       ['Last report', fmtAgo(Number(p.seen))],
@@ -169,10 +175,17 @@ export class FlightsLayer extends DataLayer {
     if (EMERGENCY_SQUAWKS.includes(String(p.squawk))) {
       body.append(el('p', { class: 'flight__emergency mono' }, `Emergency squawk ${SQUAWK_TEXT[String(p.squawk)]}`));
     }
-    body.append(
-      detailTable(rows),
-      el('p', { class: 'drawer__note' }, 'Live positions from the OpenSky Network, updated every 30 s. No flight history is kept.'),
-    );
+    const note = el('p', { class: 'drawer__note' });
+    if (isAdsbFi) {
+      note.append(
+        'Live positions from ',
+        el('a', { href: 'https://adsb.fi', target: '_blank', rel: 'noopener noreferrer' }, 'adsb.fi'),
+        ', updated every 30 s. No flight history is kept.',
+      );
+    } else {
+      note.textContent = 'Live positions from the OpenSky Network, updated every 30 s. No flight history is kept.';
+    }
+    body.append(detailTable(rows), note);
     return { kind: 'Aircraft', title: name, body };
   }
 }

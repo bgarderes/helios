@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from './config.ts';
+import { initHistorySchema } from './history.ts';
+import { setDb } from './runtime.ts';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 
@@ -33,3 +35,6 @@ db.exec(`
     updated_at INTEGER NOT NULL
   );
 `);
+
+setDb(db);
+initHistorySchema();

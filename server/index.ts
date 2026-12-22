@@ -90,7 +90,7 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "media-src 'self' blob:",
-  "connect-src 'self' https://tiles.openfreemap.org",
+  "connect-src 'self' blob: https://tiles.openfreemap.org",
   "worker-src 'self' blob:",
   "child-src blob:",
   "frame-ancestors 'none'",

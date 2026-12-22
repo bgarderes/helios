@@ -5,6 +5,7 @@ import './styles/dashboard.css';
 import * as maplibregl from 'maplibre-gl';
 // MapLibre 6 runs its tile parsing in a module worker shipped as a separate file.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import { makeAreaChecker, parseCcFeatures, parseLcsFeatures, type CcRecord, type LcsRecord } from '../../shared/closures-parse';
 import { logoSvg } from './ui/logo';
 import { everySecond, formatPacific, formatUtc } from './ui/clock';
 import { connectLink, type LinkStatus } from './ui/link';
@@ -51,6 +52,8 @@ interface AppConfig {
   area: { name: string; bbox: BBox };
   /** Area outline (box clipped to California), lon/lat ring. */
   outline: [number, number][];
+  /** Oversized Caltrans closure keys parsed in the browser on Workers Free. */
+  rawClosures?: string[];
 }
 
 const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/dark';
@@ -449,6 +452,65 @@ async function main() {
       drawer.close();
     });
 
+  // Client-side parsing cache for oversized Caltrans files (e.g. LA LCS ~13 MB on Workers Free).
+  const areaCheck = makeAreaChecker(bbox, cfg.outline);
+  const rawClosuresCache = new Map<string, { at: number; etag: string | null; features: GeoJSON.Feature[] }>();
+  let rawClosuresInFlight = false;
+  let serverClosuresFc: FC | null = cfg.rawClosures?.length ? { type: 'FeatureCollection', features: [] } : null;
+  let lastClosuresStatus: LayerStatus | null = null;
+
+  const applyMergedClosures = () => {
+    const base = serverClosuresFc;
+    if (!base) return;
+    const extra = [...rawClosuresCache.values()].flatMap((v) => v.features);
+    const merged: FC = { type: 'FeatureCollection', features: [...base.features, ...extra] };
+    data.closures = merged;
+    byId.get('closures')?.setData(merged);
+    if (lastClosuresStatus) panel.update('closures', { ...lastClosuresStatus, count: merged.features.length });
+    insightsSoon();
+  };
+
+  const refreshRawClosures = (keys: string[]) => {
+    if (!keys.length || rawClosuresInFlight) return;
+    const now = Date.now();
+    const due = keys.filter((k) => {
+      const hit = rawClosuresCache.get(k);
+      return !hit || now - hit.at > 10 * 60_000;
+    });
+    if (!due.length) return;
+    rawClosuresInFlight = true;
+    void (async () => {
+      try {
+        for (const key of due) {
+          const prev = rawClosuresCache.get(key);
+          const headers: Record<string, string> = {};
+          if (prev?.etag) headers['If-None-Match'] = prev.etag;
+          const res = await fetch(`/api/closures-raw/${encodeURIComponent(key)}`, { credentials: 'same-origin', headers }).catch(() => null);
+          if (!res) continue;
+          if (res.status === 304 && prev) {
+            rawClosuresCache.set(key, { ...prev, at: Date.now() });
+            continue;
+          }
+          if (!res.ok) continue;
+          const json = (await res.json()) as { data?: unknown[] };
+          if (!Array.isArray(json?.data)) continue;
+          const d = Number(key.replace(/\D+/g, ''));
+          const features = (
+            key.startsWith('cc')
+              ? parseCcFeatures(d, json.data as CcRecord[], areaCheck)
+              : parseLcsFeatures(d, json.data as LcsRecord[], areaCheck)
+          ) as GeoJSON.Feature[];
+          rawClosuresCache.set(key, { at: Date.now(), etag: res.headers.get('etag'), features });
+        }
+        applyMergedClosures();
+      } finally {
+        rawClosuresInFlight = false;
+      }
+    })();
+  };
+
+  if (cfg.rawClosures?.length) refreshRawClosures(cfg.rawClosures);
+
   connectLink(
     (status) => {
       link = status;
@@ -461,6 +523,18 @@ async function main() {
       }
       if (msg.type !== 'layer') return;
       const id = msg.id as LayerId;
+      if (id === 'closures') {
+        lastClosuresStatus = msg.status as LayerStatus;
+        if (msg.data) {
+          serverClosuresFc = msg.data as FC;
+          const rawKeys = ((msg.data as FC & { rawKeys?: string[] }).rawKeys ?? cfg.rawClosures ?? []);
+          applyMergedClosures();
+          refreshRawClosures(rawKeys);
+          return;
+        }
+        panel.update(id, { ...lastClosuresStatus, ...(serverClosuresFc ? { count: data.closures?.features.length ?? serverClosuresFc.features.length } : {}) });
+        return;
+      }
       if (msg.data) {
         data[id] = msg.data as FC;
         insightsSoon();

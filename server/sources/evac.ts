@@ -7,7 +7,19 @@
  * nobody was told to leave. The list also carries drills, and old entries that
  * nobody cleared: drills are left out, old ones are marked `stale`.
  */
-import { setTimeout as sleep } from 'node:timers/promises';
+const sleep = (ms: number, _value?: unknown, opts?: { signal?: AbortSignal }) =>
+  new Promise<void>((resolve, reject) => {
+    if (opts?.signal?.aborted) return reject(opts.signal.reason ?? new Error('aborted'));
+    const t = setTimeout(() => {
+      opts?.signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(opts?.signal?.reason ?? new Error('aborted'));
+    };
+    opts?.signal?.addEventListener('abort', onAbort, { once: true });
+  });
 import { area } from '../config.ts';
 import type { AreaGeom } from '../geo.ts';
 import { fetchJson, type FeatureCollection, type SourceOptions } from './source.ts';
