@@ -3,14 +3,15 @@
  * apart from the Now list: its scores fade with age and suit ranking, not
  * alerting. Pure functions (no database, no requests), so they can be tested.
  */
-import { inPolygon, miles, polygonsOf, type AreaGeom } from '../geo.ts';
+import { inPolygon, miles, milesToArea, polygonsOf, type AreaGeom } from '../geo.ts';
 import type { LayerId } from '../sources/source.ts';
 
-export type Kind = 'fire' | 'quake' | 'weather' | 'river' | 'power' | 'wind' | 'air';
+export type Kind = 'evac' | 'fire' | 'quake' | 'weather' | 'river' | 'power' | 'wind' | 'air';
 
 /** The text is shown in the Alerts panel; keep it in step with the rules below. */
 export const KINDS: { id: Kind; label: string; rule: string; sources: LayerId[] }[] = [
-  { id: 'fire', label: 'Fires', rule: 'Within 25 miles. Urgent within 10.', sources: ['calfire', 'fires'] },
+  { id: 'evac', label: 'Evacuations', rule: 'Zones within 3 miles. Urgent when an order or warning covers the place. Not every county shares its zones.', sources: ['evac'] },
+  { id: 'fire', label: 'Fires', rule: 'Within 25 miles. Urgent within 10.', sources: ['calfire', 'fires', 'perimeters'] },
   { id: 'quake', label: 'Earthquakes', rule: 'M3.5 within 15 miles, M4.5 within 50. Urgent from M5 within 50 or M6 within 100.', sources: ['quakes'] },
   { id: 'weather', label: 'Weather alerts', rule: 'Severe alerts covering the place. Urgent when extreme or immediate, such as a flash flood warning.', sources: ['alerts'] },
   { id: 'river', label: 'River flooding', rule: 'Minor flooding within 10 miles. Urgent when moderate or major.', sources: ['rivers'] },
@@ -86,9 +87,59 @@ export function findHits(data: AlertData, places: AlertPlace[], now: number): Hi
   const also = (n: Near[]) => (n.length > 1 ? ` Also ${list(n.slice(1).map((x) => `${distance(x.d)} from ${x.place.name}`))}.` : '');
   const ids = (n: Near[]) => n.map((x) => x.place.id);
 
+  // One alert for zones that cover a place, one for zones nearby. Old entries that nobody cleared are not news.
+  const zones = of('evac').filter((f) => f.geometry && f.properties.stale !== true);
+  const EVAC: Record<string, [string, number]> = { order: ['Evacuation order', 3], shelter: ['Shelter in place', 2], warning: ['Evacuation warning', 1], other: ['Evacuation notice', 0] };
+  const worst = places.map((place) => {
+    let [inside, close] = [null, null] as [Feature | null, { f: Feature; d: number } | null];
+    const rank = (f: Feature) => EVAC[String(f.properties.level)]?.[1] ?? 0;
+    for (const f of zones) {
+      const d = milesToArea(place.lon, place.lat, f.geometry as AreaGeom);
+      if (d === 0) inside = !inside || rank(f) > rank(inside) ? f : inside;
+      else if (d <= 3 && (!close || rank(f) > rank(close.f) || (rank(f) === rank(close.f) && d < close.d))) close = { f, d };
+    }
+    return { place, inside, close, rank };
+  });
+  const covered = worst.filter((w) => w.inside).sort((a, b) => b.rank(b.inside!) - a.rank(a.inside!));
+  if (covered.length) {
+    const top = covered[0].inside!;
+    out.push({
+      key: 'evac:inside',
+      kind: 'evac',
+      urgent: true,
+      rank: covered[0].rank(top),
+      title: `${EVAC[String(top.properties.level)][0]} for ${list(covered.map((w) => w.place.name))}`,
+      text: `${covered.map((w) => `${w.place.name}: ${String(w.inside!.properties.status)}${w.inside!.properties.zone ? `, zone ${w.inside!.properties.zone}` : ''}`).join('. ')}. From Cal OES. Follow local officials.`,
+      places: covered.map((w) => w.place.id),
+      condition: true,
+    });
+  }
+  const beside = worst.filter((w) => !w.inside && w.close).sort((a, b) => a.close!.d - b.close!.d);
+  if (beside.length) {
+    out.push({
+      key: 'evac:near',
+      kind: 'evac',
+      urgent: false,
+      rank: Math.max(...beside.map((w) => w.rank(w.close!.f))),
+      title: `Evacuation zone near ${list(beside.map((w) => w.place.name))}`,
+      text: `${beside.map((w) => `${String(w.close!.f.properties.status)} ${distance(w.close!.d)} from ${w.place.name}`).join('. ')}. From Cal OES.`,
+      places: beside.map((w) => w.place.id),
+      condition: true,
+    });
+  }
+
+  /** CAL FIRE only says where a fire started: measure from its mapped edge when that is closer. */
+  const edges = of('perimeters').filter((f) => f.geometry && f.properties.active === true && f.properties.planned !== true);
   for (const f of of('calfire')) {
     const p = f.properties;
-    const n = near(f, 25);
+    const start = point(f);
+    const edge = start && edges.find((e) => milesToArea(start[0], start[1], e.geometry as AreaGeom) <= 1);
+    const n = !edge
+      ? near(f, 25)
+      : places
+          .map((place) => ({ place, d: Math.min(miles(start[0], start[1], place.lon, place.lat), milesToArea(place.lon, place.lat, edge.geometry as AreaGeom)) }))
+          .filter((x) => x.d <= 25)
+          .sort((a, b) => a.d - b.d);
     const contained = num(p.contained);
     if (!n.length || p.active !== true || (contained ?? 0) >= 100) continue;
     const acres = num(p.acres);

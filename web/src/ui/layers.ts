@@ -1,6 +1,6 @@
 import { tile, type Glyph } from './glyphs';
 
-export type LayerId = 'flights' | 'cameras' | 'quakes' | 'fires' | 'alerts' | 'incidents' | 'closures' | 'traffic' | 'buses' | 'rail' | 'trains' | 'outages' | 'internet' | 'smoke' | 'air' | 'calfire' | 'webcams' | 'rivers' | 'buoys' | 'wind';
+export type LayerId = 'flights' | 'cameras' | 'quakes' | 'fires' | 'alerts' | 'incidents' | 'closures' | 'traffic' | 'buses' | 'rail' | 'trains' | 'outages' | 'internet' | 'smoke' | 'air' | 'calfire' | 'webcams' | 'rivers' | 'buoys' | 'wind' | 'radar' | 'evac' | 'perimeters';
 export type SourceState = 'pending' | 'ok' | 'failed' | 'nokey' | 'off';
 
 export interface LayerDef {
@@ -49,7 +49,9 @@ export const GROUPS: { id: string; label: string; glyph: Glyph; color: string; l
     color: '#c4122f',
     layers: [
       { id: 'quakes', label: 'Earthquakes', glyph: 'quake', color: '#7a3fb8', hint: 'Below M2.5 they appear as you zoom in.' },
+      { id: 'evac', label: 'Evacuation zones', glyph: 'exit', color: '#b3123c', hint: 'Not every county shares its zones here. In danger, follow local officials.' },
       { id: 'calfire', label: 'CAL FIRE incidents', glyph: 'flame', color: '#c4122f' },
+      { id: 'perimeters', label: 'Fire perimeters', glyph: 'edge', color: '#a61e0a', hint: 'Mapped about once a day: a fast fire is larger than its outline.' },
       { id: 'fires', label: 'Satellite heat', glyph: 'flame', color: '#d9480f', hint: 'Fixed heat sources appear as you zoom in.' },
       { id: 'smoke', label: 'Smoke plumes', glyph: 'smoke', color: '#7a6652' },
       { id: 'air', label: 'Air quality (PM2.5)', glyph: 'leaf', color: '#3b7d23' },
@@ -58,10 +60,11 @@ export const GROUPS: { id: string; label: string; glyph: Glyph; color: string; l
   },
   {
     id: 'water',
-    label: 'Wind, rivers and sea',
+    label: 'Rain, wind and water',
     glyph: 'wave',
     color: '#0b7285',
     layers: [
+      { id: 'radar', label: 'Rain radar and forecast', glyph: 'drop', color: '#1f6fd1', noCount: true, hint: 'Past hour from radar, next 12 hours from a weather model.' },
       { id: 'wind', label: 'Wind stations', glyph: 'wind', color: '#0f766e', hint: 'Colored by gust. More stations appear as you zoom in.' },
       { id: 'rivers', label: 'River levels', glyph: 'wave', color: '#0b7285', hint: 'Gauges below flood stage appear as you zoom in.' },
       { id: 'buoys', label: 'Buoys and coast', glyph: 'buoy', color: '#2563a8', hint: 'The number is the wave height in feet.' },
@@ -91,10 +94,10 @@ export const GROUPS: { id: string; label: string; glyph: Glyph; color: string; l
 
 /** One-click layer sets. */
 export const VIEWS: { id: string; label: string; layers: LayerId[] }[] = [
-  { id: 'overview', label: 'Overview', layers: ['incidents', 'quakes', 'calfire', 'fires', 'alerts', 'outages'] },
+  { id: 'overview', label: 'Overview', layers: ['incidents', 'quakes', 'evac', 'calfire', 'fires', 'alerts', 'outages'] },
   { id: 'commute', label: 'Commute', layers: ['traffic', 'incidents', 'closures', 'cameras'] },
-  { id: 'fire', label: 'Fire', layers: ['calfire', 'fires', 'smoke', 'air', 'wind', 'alerts', 'webcams'] },
-  { id: 'storm', label: 'Storm', layers: ['alerts', 'incidents', 'closures', 'outages', 'rivers', 'wind', 'buoys', 'webcams'] },
+  { id: 'fire', label: 'Fire', layers: ['evac', 'calfire', 'perimeters', 'fires', 'smoke', 'air', 'wind', 'alerts', 'webcams'] },
+  { id: 'storm', label: 'Storm', layers: ['radar', 'evac', 'alerts', 'incidents', 'closures', 'outages', 'rivers', 'wind', 'buoys', 'webcams'] },
   { id: 'transit', label: 'Transit', layers: ['trains', 'rail', 'buses'] },
 ];
 

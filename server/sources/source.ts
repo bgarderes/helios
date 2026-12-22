@@ -5,9 +5,10 @@
  *
  * Sources poll only while a browser is connected or phone alerts need them.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyBaseLogger } from 'fastify';
 
-export type LayerId = 'flights' | 'cameras' | 'quakes' | 'fires' | 'alerts' | 'incidents' | 'closures' | 'traffic' | 'buses' | 'rail' | 'trains' | 'outages' | 'internet' | 'smoke' | 'air' | 'calfire' | 'webcams' | 'rivers' | 'buoys' | 'wind';
+export type LayerId = 'flights' | 'cameras' | 'quakes' | 'fires' | 'alerts' | 'incidents' | 'closures' | 'traffic' | 'buses' | 'rail' | 'trains' | 'outages' | 'internet' | 'smoke' | 'air' | 'calfire' | 'webcams' | 'rivers' | 'buoys' | 'wind' | 'radar' | 'evac' | 'perimeters';
 
 export interface SourceStatus {
   /** nokey: the source needs a key in .env that is not set; it does not poll. */
@@ -150,6 +151,21 @@ export class PolledSource {
         : Math.min(this.opts.intervalMs, 15_000 * 2 ** (this.failures - 1));
     const next = Math.max(base, this.opts.nextDelay?.() ?? 0);
     this.schedule(next);
+  }
+}
+
+/** fetch() that tries a dropped connection or a server error up to three times. For feeds where waiting for the next poll costs too much. */
+export async function fetchPatiently(url: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const limit = AbortSignal.timeout(timeoutMs);
+      const res = await fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, limit]) : limit });
+      if (res.status < 500 || attempt === 3) return res;
+      await res.body?.cancel();
+    } catch (err) {
+      if (attempt === 3 || signal?.aborted) throw new Error(`${new URL(url).host} could not be reached`, { cause: err });
+    }
+    await sleep(attempt * 1000);
   }
 }
 

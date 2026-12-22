@@ -4,10 +4,14 @@
  * hours, and says so when a feed it relies on stops working.
  */
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import { loadCache, saveCache } from '../cache.ts';
+import { config } from '../config.ts';
 import { db } from '../db.ts';
 import { miles } from '../geo.ts';
+import { baselines } from '../history.ts';
 import type { LayerId, PolledSource } from '../sources/source.ts';
 import { encrypted, send, SendError, setupProblem } from './bark.ts';
+import { BRIEF_FEEDS, buildBrief, loadWeather } from './brief.ts';
 import { findHits, KINDS, SAME_SPOT_MI, type AlertPlace, type Hit, type Kind } from './rules.ts';
 
 db.exec(`
@@ -46,6 +50,12 @@ const CLEARED_MS = 12 * HOUR;
 /** Messages in any 24 hours, not counting urgent ones. */
 const DAILY_CAP = 20;
 const FEED_DOWN_MS = HOUR;
+/** The brief's feeds start this long before it, and it waits this much longer for slow ones. */
+const BRIEF_LEAD_MIN = 10;
+const BRIEF_PATIENCE_MS = 5 * 60_000;
+/** Computer asleep at brief time: still send it on waking, up to this much later. */
+const BRIEF_LATE_MIN = 180;
+const BRIEF_FRESH_MS = HOUR;
 
 interface Settings {
   enabled: boolean;
@@ -53,6 +63,8 @@ interface Settings {
   /** Places left out. New places are in by default. */
   mutedPlaces: number[];
   quiet: { on: boolean; from: number; to: number };
+  /** The morning brief; `time` is Pacific, HH:MM. */
+  brief: { on: boolean; time: string };
 }
 
 const DEFAULTS: Settings = {
@@ -60,7 +72,16 @@ const DEFAULTS: Settings = {
   kinds: Object.fromEntries(KINDS.map((k) => [k.id, true])) as Record<Kind, boolean>,
   mutedPlaces: [],
   quiet: { on: true, from: 22, to: 7 },
+  brief: { on: true, time: '07:00' },
 };
+
+const clockFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Minutes since the brief was due today (negative before it), and today's date, both Pacific. */
+export function sinceBrief(time: string, now: number): { minutes: number; day: string } {
+  const p = Object.fromEntries(clockFmt.formatToParts(now).map((x) => [x.type, x.value]));
+  const [h, m] = time.split(':').map(Number);
+  return { minutes: Number(p.hour) * 60 + Number(p.minute) - (h * 60 + m), day: `${p.year}-${p.month}-${p.day}` };
+}
 
 const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' });
 export function isQuiet(q: Settings['quiet'], now: number): boolean {
@@ -122,6 +143,9 @@ export class Notifier {
   private lastTick = 0;
   /** Since when each feed has been down, wholly (`all:`) or at least in part (`any:`). */
   private downSince = new Map<string, number>();
+  /** When the feeds for the coming brief were started; 0 outside its time. */
+  private briefSince = 0;
+  private briefTick = 0;
 
   constructor(sources: PolledSource[], log: FastifyBaseLogger) {
     this.sources = sources;
@@ -129,7 +153,10 @@ export class Notifier {
     const row = db.prepare('SELECT value FROM notify_settings WHERE id = 1').get() as { value: string } | undefined;
     const saved = row ? (JSON.parse(row.value) as Partial<Settings>) : {};
     this.settings = { ...DEFAULTS, ...saved, kinds: { ...DEFAULTS.kinds, ...saved.kinds } };
-    this.timer = setInterval(() => void this.run(), 60_000);
+    this.timer = setInterval(() => {
+      this.briefWindow(Date.now());
+      void this.run();
+    }, 60_000);
   }
 
   stop(): void {
@@ -143,12 +170,28 @@ export class Notifier {
 
   /** Feeds that must keep running with no browser open. */
   needs(id: LayerId): boolean {
+    return this.alertsNeed(id) || (this.briefSince > 0 && id in BRIEF_FEEDS);
+  }
+
+  /** Is the brief coming up, or due and not sent? Starts and stops its feeds. */
+  private briefWindow(now: number): void {
+    const { on, time } = this.settings.brief;
+    const { minutes, day } = sinceBrief(time, now);
+    const open = this.active() && on && minutes >= -BRIEF_LEAD_MIN && minutes < BRIEF_LATE_MIN && loadCache<string>('brief-sent', 2 * DAY)?.value !== day;
+    const slept = now - this.briefTick > 5 * 60_000;
+    this.briefTick = now;
+    if (open === this.briefSince > 0 && !(open && slept)) return;
+    this.briefSince = open ? now : 0;
+    this.onChange?.();
+  }
+
+  private alertsNeed(id: LayerId): boolean {
     return this.active() && KINDS.some((k) => this.settings.kinds[k.id] && k.sources.includes(id));
   }
 
   /** New data arrived. Wait a moment, so feeds that arrive together are looked at together. */
   changed(id: LayerId): void {
-    if (!this.needs(id)) return;
+    if (!this.alertsNeed(id)) return;
     clearTimeout(this.soon);
     this.soon = setTimeout(() => void this.run(), 2000);
   }
@@ -173,8 +216,8 @@ export class Notifier {
     const feeds = this.brokenFeeds(now);
     if (!this.active() || now < this.warmUntil || now < this.waitUntil) return;
 
-    const places = (sql.places.all() as unknown as AlertPlace[]).filter((p) => !this.settings.mutedPlaces.includes(p.id));
-    const data = Object.fromEntries(this.sources.map((s) => [s.id, s.data]));
+    const places = this.places();
+    const data = this.data();
     const hits = [...findHits(data, places, now).filter((h) => this.settings.kinds[h.kind as Kind]), ...feeds];
     const news = hits.filter((h) => this.isNews(h, now));
 
@@ -186,6 +229,7 @@ export class Notifier {
     const room = DAILY_CAP - (sql.sentSince.get(now - DAY) as { n: number }).n;
     if (isQuiet(this.settings.quiet, now) || room <= 0) {
       for (const h of normal) this.remember(h, now, true);
+      await this.dailyBrief(now); // asked for at this time, so quiet hours do not hold it
       return;
     }
     const held = sql.held.all() as unknown as Row[];
@@ -195,8 +239,48 @@ export class Notifier {
     }
     if (normal.length > 2) await this.deliver(`${normal.length} alerts near your places`, normal, now, false);
     else for (const h of normal) await this.deliver(h.title, [h], now, false);
+    await this.dailyBrief(now);
     sql.prune.run(now - 30 * DAY);
     sql.trim.run(now - 30 * DAY);
+  }
+
+  private places(): AlertPlace[] {
+    return (sql.places.all() as unknown as AlertPlace[]).filter((p) => !this.settings.mutedPlaces.includes(p.id));
+  }
+
+  private data() {
+    return Object.fromEntries(this.sources.map((s) => [s.id, s.data]));
+  }
+
+  // ---------------------------------------------------------------- morning brief
+
+  /** Feeds of the brief without a good answer in the last hour. */
+  private unchecked(now: number): string[] {
+    return this.sources.flatMap((s) => (BRIEF_FEEDS[s.id] && !(s.status.lastOk && now - s.status.lastOk < BRIEF_FRESH_MS) ? [BRIEF_FEEDS[s.id]!] : []));
+  }
+
+  private async makeBrief(now: number): Promise<{ title: string; text: string }> {
+    const places = this.places();
+    const weather = await loadWeather(places, now, config.userAgentPlain).catch((err: Error) => {
+      this.log.warn({ err: err.message }, 'brief without a forecast');
+      return null;
+    });
+    const unchecked = this.unchecked(now);
+    // Old data must not pass for this morning's.
+    const data = this.data();
+    for (const s of this.sources) if (BRIEF_FEEDS[s.id] && unchecked.includes(BRIEF_FEEDS[s.id]!)) data[s.id] = null;
+    return buildBrief({ data, places, weather, baselines: unchecked.length ? [] : baselines(), unchecked, now });
+  }
+
+  private async dailyBrief(now: number): Promise<void> {
+    if (!this.briefSince || !this.places().length) return;
+    const { minutes, day } = sinceBrief(this.settings.brief.time, now);
+    if (minutes < 0 || minutes >= BRIEF_LATE_MIN) return;
+    if (this.unchecked(now).length && now - this.briefSince < (minutes < BRIEF_LEAD_MIN ? BRIEF_LEAD_MIN * 60_000 : 0) + BRIEF_PATIENCE_MS) return;
+    const { title, text } = await this.makeBrief(now);
+    await this.post(title, text, false);
+    saveCache('brief-sent', day);
+    this.briefWindow(Date.now());
   }
 
   /** Not reported yet, or worse than when it was. Also notes that known events are still going on. */
@@ -243,7 +327,7 @@ export class Notifier {
       const failed = s.status.state === 'failed';
       const missing = s.status.state === 'ok' ? partsDown(s.status.note) : '';
       const lasting = (what: string, down: boolean): boolean => {
-        if (!down || !this.needs(s.id)) {
+        if (!down || !this.alertsNeed(s.id)) {
           this.downSince.delete(what);
           return false;
         }
@@ -256,7 +340,7 @@ export class Notifier {
       if (s.status.state === 'ok' && !missing) sql.drop.run(key);
       if (!all && !(any && missing)) continue;
       const kind = KINDS.find((k) => k.sources.includes(s.id))!;
-      const source = s.id === 'calfire' ? 'CAL FIRE ' : s.id === 'fires' ? 'satellite ' : '';
+      const source = s.id === 'calfire' ? 'CAL FIRE ' : s.id === 'fires' ? 'satellite ' : s.id === 'perimeters' ? 'fire perimeter ' : '';
       out.push({
         key,
         kind: 'feed',
@@ -290,13 +374,14 @@ export class Notifier {
     const hour = { type: 'integer', minimum: 0, maximum: 23 };
     const settingsSchema = {
       type: 'object',
-      required: ['enabled', 'kinds', 'mutedPlaces', 'quiet'],
+      required: ['enabled', 'kinds', 'mutedPlaces', 'quiet', 'brief'],
       additionalProperties: false,
       properties: {
         enabled: { type: 'boolean' },
         kinds: { type: 'object', required: KINDS.map((k) => k.id), additionalProperties: false, properties: Object.fromEntries(KINDS.map((k) => [k.id, { type: 'boolean' }])) },
         mutedPlaces: { type: 'array', maxItems: 100, items: { type: 'integer' } },
         quiet: { type: 'object', required: ['on', 'from', 'to'], additionalProperties: false, properties: { on: { type: 'boolean' }, from: hour, to: hour } },
+        brief: { type: 'object', required: ['on', 'time'], additionalProperties: false, properties: { on: { type: 'boolean' }, time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' } } },
       },
     };
     app.put('/api/notify', { schema: { body: settingsSchema } }, async (req) => {
@@ -304,7 +389,26 @@ export class Notifier {
       if (next.enabled && !this.settings.enabled) this.warmUntil = Date.now() + WARMUP_MS;
       this.settings = next;
       db.prepare('INSERT OR REPLACE INTO notify_settings (id, value) VALUES (1, ?)').run(JSON.stringify(next));
+      this.briefWindow(Date.now());
       this.onChange?.();
+      return this.state();
+    });
+
+    /** Today's brief as it would read now, without sending it. */
+    app.get('/api/notify/brief', async (_req, reply) => {
+      if (!this.places().length) return reply.code(409).send({ error: 'Add a place first: the brief is about your places.' });
+      return this.makeBrief(Date.now());
+    });
+    app.post('/api/notify/brief', async (_req, reply) => {
+      if (Date.now() - this.lastTest < 5000) return reply.code(429).send({ error: 'Wait a few seconds between tests.' });
+      if (!this.places().length) return reply.code(409).send({ error: 'Add a place first: the brief is about your places.' });
+      this.lastTest = Date.now();
+      try {
+        const { title, text } = await this.makeBrief(Date.now());
+        await this.post(title, text, false, true);
+      } catch (err) {
+        return reply.code(502).send({ error: (err as Error).message });
+      }
       return this.state();
     });
 

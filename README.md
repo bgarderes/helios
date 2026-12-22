@@ -8,8 +8,8 @@ source is free. Personal, non-commercial use.
 > flights, satellite heat detections, CHP incidents, road closures, traffic speeds,
 > trains, Metro rail, buses, power and water outages, internet health, smoke plumes,
 > air quality, fire cross-checks, CAL FIRE incidents, webcams, river cameras, river
-> levels, buoys, wind stations, views, the Now list,
-> My places and phone alerts work.
+> levels, buoys, wind stations, rain radar with a 12-hour forecast, evacuation zones, fire
+> perimeters, views, the Now list, My places, phone alerts and the morning brief work.
 > Ships are skipped for now (no durable free source; see [Build phases](#build-phases)).
 > The other layers come online in later phases (see [Build phases](#build-phases)).
 
@@ -114,6 +114,7 @@ choose the kinds of event, the places and the quiet hours, and send a test.
 
 | Event | Alert | Urgent |
 |---|---|---|
+| Evacuation order, warning or shelter in place | zone within 3 miles | covering the place |
 | Fire (CAL FIRE, or "likely" from satellite) | within 25 miles | within 10 miles |
 | Earthquake | M3.5+ within 15 miles, M4.5+ within 50 | M5+ within 50 miles, M6+ within 100 |
 | Weather alert covering the place | severe | extreme, or immediate (flash flood, tornado) |
@@ -135,6 +136,17 @@ choose the kinds of event, the places and the quiet hours, and send a test.
   (satellite fire detections, hours), so this is no early warning and does not replace official
   emergency alerts. A standing flood over two days long is treated as a faulty gauge (see River
   levels). The rules are in `server/notify/rules.ts`.
+
+**Morning brief.** One message a day (7:00 am Pacific unless you change it), under *Phone alerts*:
+evacuations and weather alerts covering your places, then temperature, rain, gusts and air quality
+at each one for the next 15 hours, crashes and full closures within 5 miles, and nearby fires,
+outages, floods and quakes. *Preview* shows it without a phone; *Send it now* sends it right away.
+
+- It needs *Send messages to my phone* on, and comes even in quiet hours.
+- If the computer was asleep at that time, it comes on waking, up to 3 hours late. After that, not until the next day.
+- The weather is read from NOAA's model for the whole region on this computer (some 30 MB a day),
+  so your places are never sent to a weather service.
+- What could not be checked in the last hour is named at the end, never passed over in silence.
 
 **Nearest cameras** appear under every incident, closure, outage, quake and fire: road
 cameras within 3 miles and webcams within 15. Closest does not mean it faces the event.
@@ -166,6 +178,10 @@ to learn; with no browser open it reads just the CHP and outage feeds twice an h
 | Buses | LA Metro WebSocket; San Diego MTS GTFS-RT | none for Metro; MTS key optional | 6 |
 | Power & water outages | Cal OES (SCE, SDG&E, PG&E); LADWP power and water maps | none | 7 |
 | Internet health | IODA, Georgia Tech | none | 7 |
+| Evacuation zones | Cal OES, gathered from the counties | none | 9 |
+| Fire perimeters | National Interagency Fire Center (WFIGS) | none | 9 |
+| Rain radar | NOAA MRMS mosaic | none | 9 |
+| Rain forecast, brief weather | NOAA HRRR model (Amazon S3 archive) | none | 9 |
 | Smoke plumes, GOES fire points | NOAA Hazard Mapping System | none | 8 |
 | Air quality (PM2.5) | EPA AirNow hourly files | none | 8 |
 | CAL FIRE incidents | CAL FIRE incident list | none | 8 |
@@ -235,6 +251,31 @@ plants and sun-heated ground can show up too, so each spot gets a verdict (next
 section). Each satellite is requested separately, with 5 days of history (3 of
 the 5,000 requests per 10 min a key allows); if one fails,
 the others still show and the row says which is missing.
+
+**Rain radar and forecast** (NOAA, every 4 min). A time bar appears while the layer is on: gray
+is the past hour as the radars saw it, blue is the next 12 hours, one picture per hour.
+
+- The forecast is the simulated radar of NOAA's HRRR model (3 km, a new run every hour). It is good
+  at where and when a rain band arrives, and poor at the exact spot of single showers. Expect a
+  jump between the last radar picture and the first forecast one.
+- Both use NOAA's radar colors. Echoes under 5 dBZ are left out of the forecast.
+- Mountains block radar beams, so rain can be missing in valleys and the desert.
+- The server reads the model files itself (`server/grib.ts`), about 0.5 MB per hour of forecast and
+  only while the layer is on. The first load of the 12 hours takes some 10 to 30 seconds.
+
+**Evacuation zones** (Cal OES, every 3 min). Red is an order, yellow a warning, blue shelter in place.
+
+- **An empty map does not mean nobody was told to leave.** Not every county shares its zones here,
+  and the list can lag. Follow local officials.
+- The list also carries drills and entries nobody cleared. Those that say outright "this is a test"
+  are left out (the row counts them). Those unchanged for 14 days turn gray and send no alert.
+- The list is briefly incomplete each time Cal OES rebuilds it, so a sudden drop is checked again
+  25 seconds later before it is believed.
+
+**Fire perimeters** (NIFC, every 10 min). The mapped edge of a fire, often drawn once a day, so a
+fast fire is larger than its outline, and many small fires never get one. Contained fires, and those
+without news for 30 days, are brown. Phone alerts measure from this edge when it is closer than the
+starting point CAL FIRE gives.
 
 **Fire cross-checks.** Detections within 1.5 km of each other count as one spot,
 and each spot is weighed against five things, all listed in the drawer:
@@ -522,7 +563,8 @@ dist/web/             built frontend (git-ignored)
 9. ✅ Public webcams (mountain and ocean; beach and airport with a Windy key)
    Then: grouped menu with views, Now list, My places, nearest cameras, possibly related
    events, unusual-for-this-hour history; river cameras, river levels, buoys and wind stations;
-   phone alerts near My places; renamed Helios, with a new look, light and dark, and a phone layout
+   phone alerts near My places; renamed Helios, with a new look, light and dark, and a phone layout;
+   rain radar with a 12-hour forecast, evacuation zones, fire perimeters and the morning brief
 10. Polish, Raspberry Pi setup with a systemd service
 
 Ships (AISStream) are skipped: AISStream shuts down on 2026-12-31 and takes no

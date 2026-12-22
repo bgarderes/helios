@@ -35,6 +35,9 @@ import { registerWebcamProxy, webcamsSource } from './sources/webcams.ts';
 import { registerRiverHistory, riversSource } from './sources/rivers.ts';
 import { buoysSource } from './sources/buoys.ts';
 import { windSource } from './sources/wind.ts';
+import { radarSource, registerRadarImages } from './sources/radar.ts';
+import { evacSource } from './sources/evac.ts';
+import { perimetersSource } from './sources/perimeters.ts';
 import { registerCameraProxy } from './cameras-proxy.ts';
 import { registerPlaces } from './places.ts';
 import { Notifier } from './notify/index.ts';
@@ -213,6 +216,7 @@ registerCameraProxy(app, config.userAgentPlain);
 registerTrafficProxy(app);
 registerWebcamProxy(app, config.userAgentPlain);
 registerRiverHistory(app, config.userAgentPlain);
+registerRadarImages(app, config.userAgentPlain);
 registerPlaces(app);
 
 app.get('/favicon.svg', (_req, reply) => {
@@ -283,6 +287,9 @@ const sources: PolledSource[] = [
   new PolledSource({ id: 'rivers', ...riversSource(config.userAgentPlain, app.log) }, onLayer, app.log),
   new PolledSource({ id: 'buoys', ...buoysSource(config.userAgentPlain) }, onLayer, app.log),
   new PolledSource({ id: 'wind', ...windSource(config.userAgentPlain, app.log) }, onLayer, app.log),
+  new PolledSource({ id: 'radar', ...radarSource(config.userAgentPlain) }, onLayer, app.log),
+  new PolledSource({ id: 'evac', ...evacSource(config.userAgentPlain) }, onLayer, app.log),
+  new PolledSource({ id: 'perimeters', ...perimetersSource(config.userAgentPlain) }, onLayer, app.log),
 ];
 
 const notifier = new Notifier(sources, app.log);
@@ -290,7 +297,7 @@ notifier.register(app);
 
 // Poll only while someone is watching; keep going for a minute after the
 // last browser leaves so a page reload does not restart everything.
-// Feeds that phone alerts rely on keep running.
+// Feeds that phone alerts rely on keep running, and the morning brief's start shortly before it.
 let idleTimer: NodeJS.Timeout | undefined;
 let watching = false;
 function syncSources() {

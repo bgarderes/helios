@@ -137,3 +137,21 @@ export function miles(lon1: number, lat1: number, lon2: number, lat2: number): n
   const r = Math.PI / 180;
   return 3958.8 * Math.hypot((lon2 - lon1) * r * Math.cos(((lat1 + lat2) / 2) * r), (lat2 - lat1) * r);
 }
+
+/** Miles from a point to the edge of an area; 0 inside it. */
+export function milesToArea(lon: number, lat: number, g: AreaGeom): number {
+  const kx = Math.cos((lat * Math.PI) / 180);
+  let best = Infinity;
+  for (const rings of polygonsOf(g)) {
+    if (inPolygon(lon, lat, rings)) return 0;
+    for (const ring of rings)
+      for (let i = 1; i < ring.length; i++) {
+        const [ax, ay] = [(ring[i - 1][0] - lon) * kx, ring[i - 1][1] - lat];
+        const [dx, dy] = [(ring[i][0] - lon) * kx - ax, ring[i][1] - lat - ay];
+        const len2 = dx * dx + dy * dy;
+        const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+        best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+      }
+  }
+  return best * (Math.PI / 180) * 3958.8;
+}

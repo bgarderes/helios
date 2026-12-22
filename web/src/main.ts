@@ -28,6 +28,10 @@ import { WebcamsLayer, WEBCAM_LEGEND } from './layers/webcams';
 import { RiversLayer, RIVER_LEGEND } from './layers/rivers';
 import { BuoysLayer, BUOY_LEGEND } from './layers/buoys';
 import { WindLayer, WIND_LEGEND } from './layers/wind';
+import { RadarLayer, RADAR_LEGEND } from './layers/radar';
+import { EvacLayer, EVAC_LEGEND } from './layers/evac';
+import { PerimetersLayer, PERIMETER_LEGEND } from './layers/perimeters';
+import { RainBar } from './ui/timeline';
 import { addRouteShields } from './layers/roads';
 import { followTheme, paintTheme } from './layers/theme';
 import { IncidentsLayer, INCIDENT_LEGEND } from './layers/incidents';
@@ -165,9 +169,14 @@ async function main() {
 
   // Data layers, bottom to top.
   const traffic = new TrafficLayer();
+  const radar = new RadarLayer();
+  const rainBar = new RainBar(radar);
   const layers: DataLayer[] = [
     new AlertsLayer(),
     new SmokeLayer(),
+    radar,
+    new PerimetersLayer(),
+    new EvacLayer(),
     traffic,
     new AirLayer(),
     new WindLayer(),
@@ -201,6 +210,9 @@ async function main() {
   panel.setLegend('rivers', RIVER_LEGEND, 'dot');
   panel.setLegend('buoys', BUOY_LEGEND, 'dot');
   panel.setLegend('wind', WIND_LEGEND, 'dot');
+  panel.setLegend('radar', RADAR_LEGEND, 'box');
+  panel.setLegend('evac', EVAC_LEGEND, 'box');
+  panel.setLegend('perimeters', PERIMETER_LEGEND, 'box');
   panel.setLegend('incidents', INCIDENT_LEGEND, 'dot');
   panel.setLegend('closures', CLOSURE_LEGEND, 'dot');
   panel.setLegend('traffic', TRAFFIC_LEGEND, 'box');
@@ -332,7 +344,7 @@ async function main() {
       detailTable(rows),
       el('h3', { class: 'drawer__sub' }, `Within ${PLACE_RADIUS_MI} mi`),
       near.length
-        ? el('ul', { class: 'events' }, ...near.slice(0, MAX).map((e) => eventRow(e, e.at ? fmtMiles(e.miles) : 'Covers this place', follow)))
+        ? el('ul', { class: 'events' }, ...near.slice(0, MAX).map((e) => eventRow(e, e.at || e.miles > 0 ? fmtMiles(e.miles) : 'Covers this place', follow)))
         : el('p', { class: 'drawer__list' }, 'Nothing reported nearby.'),
       near.length > MAX ? el('p', { class: 'drawer__note' }, `And ${near.length - MAX} more further out.`) : null,
       camerasSection(data, at, follow),
@@ -350,6 +362,10 @@ async function main() {
   };
   places.onClosed = () => drawer.close();
   const phoneAlerts = new PhoneAlerts(() => places.list);
+  phoneAlerts.onBrief = (title, body) => {
+    setTrail(() => {}, true);
+    drawer.open('Morning brief', title, body, undefined, { glyph: 'sun', color: '#b45309' });
+  };
   phoneAlerts.onShow = (body) => {
     setTrail(() => void phoneAlerts.show(), false);
     selected?.select(null);
@@ -407,6 +423,7 @@ async function main() {
     byId.get('quakes')?.refresh();
     byId.get('fires')?.refresh();
     byId.get('incidents')?.refresh();
+    rainBar.tick();
     refreshInsights();
   }, 60_000);
 

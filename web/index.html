@@ -69,6 +69,16 @@
       </button>
     </div>
 
+    <div id="rain" class="rain glass" role="group" aria-label="Rain over time" hidden>
+      <button id="rain-play" class="round-btn" type="button" aria-label="Play">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z" /></svg>
+      </button>
+      <div class="rain__main">
+        <p class="rain__text"><b id="rain-when"></b><span id="rain-what"></span><button id="rain-now" class="linklike" type="button" hidden>Now</button></p>
+        <input id="rain-slider" class="rain__slider" type="range" min="0" max="0" step="1" value="0" aria-label="Time" />
+      </div>
+    </div>
+
     <div id="pick-hint" class="pick glass" role="status" hidden>
       <span id="pick-text"></span>
       <button id="pick-cancel" class="btn" type="button">Cancel</button>

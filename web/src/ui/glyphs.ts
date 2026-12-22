@@ -25,6 +25,9 @@ export const GLYPHS = {
   home: 'M4 11 12 4l8 7v9h-5.5v-5.5h-5V20H4v-9Z',
   work: 'M3.5 8h17v11.5h-17V8ZM9 8V5h6v3M3.5 13h17',
   star: 'm12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8L12 3.5Z',
+  exit: 'M11 4H5v16h6M15 8l4 4-4 4M19 12H9',
+  edge: 'M12 3l6 3.5 2.5 6L17 19l-6 2-6-4-1.5-6L7 5.5 12 3ZM12 10v.01M9.5 14v.01M14.5 14v.01',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7',
   bell: 'M6 16V10.5a6 6 0 0 1 12 0V16l1.5 2h-15L6 16ZM10 21h4',
 } as const;
 export type Glyph = keyof typeof GLYPHS;

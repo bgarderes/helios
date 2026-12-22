@@ -82,6 +82,23 @@ export function covers(g: GeoJSON.Geometry | null | undefined, p: LonLat): boole
   return polys.some((rings) => inRing(p, rings[0]) && !rings.slice(1).some((h) => inRing(p, h)));
 }
 
+/** Miles from a point to the edge of an area; 0 inside it. */
+function milesToArea(g: GeoJSON.Geometry | undefined, p: LonLat): number {
+  if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return Infinity;
+  if (covers(g, p)) return 0;
+  const kx = Math.cos((p[1] * Math.PI) / 180);
+  let best = Infinity;
+  for (const ring of (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).flat())
+    for (let i = 1; i < ring.length; i++) {
+      const [ax, ay] = [(ring[i - 1][0] - p[0]) * kx, ring[i - 1][1] - p[1]];
+      const [dx, dy] = [(ring[i][0] - p[0]) * kx - ax, ring[i][1] - p[1] - ay];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+  return best * (Math.PI / 180) * 3958.8;
+}
+
 const pointOf = (f: GeoJSON.Feature): LonLat | null => (f.geometry?.type === 'Point' ? (f.geometry.coordinates as LonLat) : null);
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const int = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -110,6 +127,19 @@ export function collectEvents(data: Data, now: number): MapEvent[] {
     const size = [acres === null ? 'Size not given' : `${int(acres)} acres`, contained === null ? null : `${int(contained)}% contained`].filter(Boolean).join(', ');
     // A contained fire stays listed for days: less urgent.
     add('calfire', f, { title: String(p.name), sub: size, time: num(p.started), score: 80 + 5 * Math.log10(Math.max(1, acres ?? 1)) - (contained ?? 0) * 0.45 });
+  }
+
+  const EVAC: Record<string, number> = { order: 97, shelter: 95, warning: 88, other: 50 };
+  for (const f of features(data, 'evac')) {
+    const p = f.properties as Props;
+    if (p.stale) continue;
+    add('evac', f, { title: String(p.status), sub: [p.zone ? `Zone ${p.zone}` : null, p.county ? `${p.county} County` : null, p.event].filter(Boolean).join(', '), time: num(p.edited), score: EVAC[String(p.level)] ?? 50 });
+  }
+  // Too low for the Now list, where CAL FIRE has the same fire; shown near a place.
+  for (const f of features(data, 'perimeters')) {
+    const p = f.properties as Props;
+    if (!p.active) continue;
+    add('perimeters', f, { title: `${p.name}: ${p.planned ? 'planned burn' : 'mapped fire edge'}`, sub: num(p.acres) === null ? 'Size not given' : `${int(num(p.acres)!)} acres`, time: num(p.mapped), score: 10 });
   }
 
   // One fire covers several satellite pixels: keep the strongest of each spot.
@@ -278,8 +308,8 @@ export function eventsNear(events: MapEvent[], at: LonLat): NearEvent[] {
     .flatMap((e) => {
       // Scores fall with age: at zero it is old or trivial (a finished chore, a tiny quake).
       if (e.score <= 0 || e.layer === 'air' || e.layer === 'flights' || e.layer === 'trains') return [];
-      const d = e.at ? miles(at, e.at) : covers(e.area, at) ? 0 : Infinity;
-      return d <= (e.layer === 'calfire' || e.layer === 'fires' ? 25 : PLACE_RADIUS_MI) ? [{ ...e, miles: d }] : [];
+      const d = e.at ? miles(at, e.at) : e.layer === 'evac' || e.layer === 'perimeters' ? milesToArea(e.area, at) : covers(e.area, at) ? 0 : Infinity;
+      return d <= (e.layer === 'calfire' || e.layer === 'fires' || e.layer === 'perimeters' ? 25 : PLACE_RADIUS_MI) ? [{ ...e, miles: d }] : [];
     })
     .sort((a, b) => a.miles - b.miles);
 }

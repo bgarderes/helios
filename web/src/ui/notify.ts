@@ -6,6 +6,7 @@ interface Settings {
   kinds: Record<string, boolean>;
   mutedPlaces: number[];
   quiet: { on: boolean; from: number; to: number };
+  brief: { on: boolean; time: string };
 }
 interface State {
   /** What still has to be set up, or null. */
@@ -30,6 +31,7 @@ export class PhoneAlerts {
   private saving: Promise<void> = Promise.resolve();
 
   onShow?: (body: Node) => void;
+  onBrief?: (title: string, body: Node) => void;
 
   constructor(places: () => Place[]) {
     this.places = places;
@@ -58,7 +60,7 @@ export class PhoneAlerts {
       const json = (await res.json().catch(() => ({}))) as State & { error?: string };
       // Later changes may still be on their way: keep what is on screen.
       if (res.ok) this.state = method === 'GET' || !this.state ? json : { ...json, settings: this.state.settings };
-      else this.message = path === '/test' && json.error ? json.error : 'Could not save. Try again.';
+      else this.message = (path === '/test' || path === '/brief') && json.error ? json.error : 'Could not save. Try again.';
       return res.ok;
     } catch {
       this.message = 'Could not reach the server. Try again.';
@@ -101,6 +103,15 @@ export class PhoneAlerts {
     return el('label', { class: 'field' }, label, select);
   }
 
+  private briefTime(value: string): HTMLElement {
+    const input = el('input', { type: 'time', class: 'field__input', id: 'notify-brief-time', required: '' });
+    input.value = value;
+    input.addEventListener('change', () => {
+      if (input.value) void this.save({ brief: { on: true, time: input.value.slice(0, 5) } });
+    });
+    return el('label', { class: 'field' }, 'At (Pacific time)', input);
+  }
+
   private test(label: string, urgent: boolean): HTMLElement {
     const b = el('button', { type: 'button', class: 'btn' }, label);
     b.disabled = this.state?.problem !== null;
@@ -113,6 +124,44 @@ export class PhoneAlerts {
     return b;
   }
 
+  /** Reading the forecast takes some seconds the first time. */
+  private briefButton(label: string, needsPhone: boolean, run: () => Promise<void>): HTMLElement {
+    const b = el('button', { type: 'button', class: 'btn' }, label);
+    b.disabled = this.working || (needsPhone && this.state?.problem !== null);
+    b.addEventListener('click', async () => {
+      this.working = true;
+      this.message = '';
+      this.briefNote = 'Reading the forecast, up to a minute the first time…';
+      this.render();
+      this.briefNote = '';
+      await run();
+      this.working = false;
+      this.render();
+    });
+    return b;
+  }
+  private working = false;
+  private briefNote = '';
+
+  private preview = async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/notify/brief', { credentials: 'same-origin' });
+      const json = (await res.json().catch(() => ({}))) as { title?: string; text?: string; error?: string };
+      if (res.ok && json.title) {
+        // Closed or moved on while it was being made: do not pop up over something else.
+        if (this.box?.isConnected) this.onBrief?.(json.title, el('p', { class: 'brief' }, json.text ?? ''));
+      } else this.briefNote = json.error ?? 'Could not make the brief. Try again.';
+    } catch {
+      this.briefNote = 'Could not reach the server. Try again.';
+    }
+  };
+
+  private sendBrief = async (): Promise<void> => {
+    const ok = await this.call('POST', '/brief');
+    this.briefNote = ok ? 'Sent. It should reach your phone within seconds.' : this.message;
+    this.message = '';
+  };
+
   private render(): void {
     if (!this.box) return;
     const s = this.state;
@@ -123,10 +172,17 @@ export class PhoneAlerts {
     const part = (title: string, ...rows: (Node | null)[]) => [el('h3', { class: 'drawer__sub' }, title), ...rows.filter((r) => r !== null)];
     this.box.replaceChildren(
       s.problem ? el('p', { class: 'notify__problem' }, s.problem) : '',
-      this.check('enabled', 'Send alerts to my phone', 'Needs this computer on and awake, with the server running.', settings.enabled, (enabled) => void this.save({ enabled })),
+      this.check('enabled', 'Send messages to my phone', 'Alerts and the morning brief. Needs this computer on and awake, with the server running.', settings.enabled, (enabled) => void this.save({ enabled })),
       el('p', { class: 'field__error', role: 'alert' }, s.lastError && !s.problem ? `Last message failed: ${s.lastError}. It will be tried again.` : ''),
       el('div', { class: 'cam__actions place__actions' }, this.test('Send test', false), this.test('Send urgent test', true)),
       el('p', { class: 'drawer__note', role: 'status' }, this.message),
+      ...part(
+        'Morning brief',
+        this.check('brief', 'Send a brief every morning', 'Weather, air, roads and trouble near your places. Comes even in quiet hours.', settings.brief.on, (on) => void this.save({ brief: { ...settings.brief, on } })),
+        settings.brief.on ? el('div', { class: 'notify__hours' }, this.briefTime(settings.brief.time)) : null,
+        el('div', { class: 'cam__actions place__actions' }, this.briefButton('Preview', false, this.preview), this.briefButton('Send it now', true, this.sendBrief)),
+        el('p', { class: 'drawer__note', role: 'status' }, this.briefNote),
+      ),
       ...part('Alert me about', ...s.kinds.map((k) => this.check(k.id, k.label, k.rule, settings.kinds[k.id], (on) => void this.save({ kinds: { ...settings.kinds, [k.id]: on } })))),
       ...part(
         'Near',

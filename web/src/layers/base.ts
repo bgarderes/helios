@@ -60,6 +60,10 @@ export abstract class DataLayer {
     return { ...f, id, layer: { id: this.clickable[this.clickable.length - 1] } } as unknown as MapGeoJSONFeature;
   }
 
+  get isVisible(): boolean {
+    return this.visible;
+  }
+
   get selectedId(): string | number | null {
     return this.selected;
   }
