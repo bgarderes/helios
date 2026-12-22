@@ -3,9 +3,10 @@
  * database under data/, are never sent to a data provider and never logged.
  */
 import type { FastifyInstance } from 'fastify';
-import { area } from './config.ts';
+import { area, config } from './config.ts';
 import { getDb } from './runtime.ts';
 import { inBBox } from './geo.ts';
+import { loadPlaceForecast } from './notify/nws-brief.ts';
 
 export function initPlacesSchema(): void {
   getDb().exec(`
@@ -71,6 +72,18 @@ export function registerPlaces(app: FastifyInstance): void {
       .prepare('UPDATE places SET approx = CASE WHEN lon = ?4 AND lat = ?5 THEN approx ELSE 0 END, name = ?1, kind = ?2, address = ?3, lon = ?4, lat = ?5 WHERE id = ?6')
       .run(b.name.trim(), b.kind, b.address?.trim() || null, b.lon, b.lat, id);
     return r.changes ? list() : reply.code(404).send({ error: 'not_found' });
+  });
+
+  app.get('/api/places/:id/weather', { schema: { params } }, async (req, reply) => {
+    const { id } = req.params as { id: number };
+    const row = getDb().prepare('SELECT id, name, lon, lat FROM places WHERE id = ?').get(id) as { id: number; name: string; lon: number; lat: number } | undefined;
+    if (!row) return reply.code(404).send({ error: 'not_found' });
+    try {
+      const data = await loadPlaceForecast(row, config.userAgent);
+      return reply.header('Cache-Control', 'private, max-age=300').send(data);
+    } catch {
+      return reply.code(502).send({ error: 'weather_unavailable' });
+    }
   });
 
   app.delete('/api/places/:id', { schema: { params } }, async (req, reply) => {

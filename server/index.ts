@@ -71,7 +71,7 @@ function sameOrigin(req: FastifyRequest): boolean {
 }
 
 /** Routes that work signed out. Everything else needs a session. '/' sends visitors to the login page itself. */
-const PUBLIC_ROUTES = new Set(['/', '/login', '/api/login', '/favicon.svg', '/favicon.ico', '/assets/*']);
+const PUBLIC_ROUTES = new Set(['/', '/login', '/api/login', '/favicon.svg', '/favicon.ico', '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/assets/*']);
 
 app.addHook('onRequest', async (req, reply) => {
   req.session = getSession(req.cookies[SESSION_COOKIE]);

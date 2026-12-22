@@ -40,13 +40,15 @@ function withSecurityHeaders(res: Response): Response {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+const STATIC_PUBLIC = new Set(['/favicon.svg', '/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/favicon.ico') {
       return withSecurityHeaders(new Response(null, { status: 301, headers: { Location: '/favicon.svg' } }));
     }
-    if (url.pathname === '/favicon.svg' || url.pathname.startsWith('/assets/')) {
+    if (STATIC_PUBLIC.has(url.pathname) || url.pathname.startsWith('/assets/')) {
       return env.ASSETS.fetch(request);
     }
     const stub = env.HELIOS_HUB.get(env.HELIOS_HUB.idFromName('primary'));

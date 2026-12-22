@@ -7,9 +7,16 @@ import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { makeAreaChecker, parseCcFeatures, parseLcsFeatures, type CcRecord, type LcsRecord } from '../../shared/closures-parse';
 import { logoSvg } from './ui/logo';
+import { applySavedTheme, cycleThemeMode, getThemeMode, THEME_LABELS, THEME_PATHS } from './ui/theme-mode';
+import { DeepLinkSync, parseDeepLink, type DeepLinkState } from './ui/deeplink';
+import { FloatingLegend } from './ui/legend';
+import { SearchPalette } from './ui/search';
+import { attachSheetSwipe } from './ui/sheet';
 import { everySecond, formatPacific, formatUtc } from './ui/clock';
 import { connectLink, type LinkStatus } from './ui/link';
-import { LayerPanel, type LayerId, type LayerStatus } from './ui/layers';
+import { LayerPanel, VIEWS, type LayerId, type LayerStatus } from './ui/layers';
+
+applySavedTheme();
 import { Drawer, detailTable } from './ui/drawer';
 import { layerIcon, NowList } from './ui/now';
 import { placeIcon, Places } from './ui/places';
@@ -69,11 +76,25 @@ async function loadConfig(): Promise<AppConfig | null> {
   return res.json();
 }
 
+function paintThemeButton() {
+  const btn = $('theme-toggle');
+  const mode = getThemeMode();
+  btn.setAttribute('aria-label', THEME_LABELS[mode]);
+  btn.title = THEME_LABELS[mode];
+  btn.querySelector('path')?.setAttribute('d', THEME_PATHS[mode]);
+}
+
 function setupTopBar() {
   $('brand-logo').innerHTML = logoSvg(38);
   everySecond((d) => {
     $('clock-utc').textContent = formatUtc(d);
     $('clock-pt').textContent = formatPacific(d);
+  });
+
+  paintThemeButton();
+  $('theme-toggle').addEventListener('click', () => {
+    cycleThemeMode();
+    paintThemeButton();
   });
 
   $('logout').addEventListener('click', async () => {
@@ -82,6 +103,11 @@ function setupTopBar() {
   });
 
   $('panel-grab').addEventListener('click', () => lowerSheet(!document.body.classList.contains('sheet-low')));
+  attachSheetSwipe($('panel'), $('panel-grab'), {
+    threshold: 50,
+    onSwipeDown: () => lowerSheet(true),
+    onSwipeUp: () => lowerSheet(false),
+  });
 }
 
 /** Phone only: shrink the menu sheet to show more map, or bring it back. */
@@ -97,18 +123,23 @@ const LINK_TEXT: Record<LinkStatus, [string, string]> = {
   down: ['Offline, trying again', 'dot--bad'],
 };
 
-function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[]) {
+function createMap(bbox: BBox, outline: [number, number][], layers: DataLayer[], initialLink: DeepLinkState) {
   maplibregl.setWorkerUrl(maplibreWorkerUrl);
   // On a phone the sheet covers the lower half, so the map must be able to move further south.
   const pad = { lon: 4, lat: 3, south: window.innerWidth > 760 ? 3 : 12 };
+  const hasCenter = typeof initialLink.lat === 'number' && typeof initialLink.lon === 'number';
   const map = new maplibregl.Map({
     container: 'map',
-    bounds: [
-      [bbox.west, bbox.south],
-      [bbox.east, bbox.north],
-    ],
-    // Leave room for the layer panel on wide screens.
-    fitBoundsOptions: { padding: window.innerWidth > 760 ? { top: 30, bottom: 30, right: 30, left: 390 } : { top: 90, bottom: window.innerHeight * 0.5 + 60, left: 10, right: 10 } },
+    ...(hasCenter
+      ? { center: [initialLink.lon!, initialLink.lat!] as [number, number], zoom: initialLink.z ?? 10 }
+      : {
+          bounds: [
+            [bbox.west, bbox.south],
+            [bbox.east, bbox.north],
+          ],
+          // Leave room for the layer panel on wide screens.
+          fitBoundsOptions: { padding: window.innerWidth > 760 ? { top: 30, bottom: 30, right: 30, left: 390 } : { top: 90, bottom: window.innerHeight * 0.5 + 60, left: 10, right: 10 } },
+        }),
     maxBounds: [
       [bbox.west - pad.lon, bbox.south - pad.south],
       [bbox.east + pad.lon, bbox.north + pad.lat],
@@ -200,36 +231,59 @@ async function main() {
   ];
   const byId = new Map<LayerId, DataLayer>(layers.map((l) => [l.id, l]));
 
-  const map = createMap(bbox, cfg.outline, layers);
-  const panel = new LayerPanel($('view-bar'), $('layer-list'), (id, on) => byId.get(id)?.setVisible(on));
-  panel.setLegend('quakes', QUAKE_AGE_BANDS, 'dot');
-  panel.setLegend('flights', FLIGHT_ALT_BANDS, 'dot');
-  panel.setLegend('fires', FIRE_LEGEND, 'dot');
-  panel.setLegend('smoke', SMOKE_LEGEND, 'box');
-  panel.setLegend('air', AIR_LEGEND, 'dot');
-  panel.setLegend('cameras', CAMERA_LEGEND, 'dot');
-  panel.setLegend('calfire', CALFIRE_LEGEND, 'dot');
-  panel.setLegend('webcams', WEBCAM_LEGEND, 'dot');
-  panel.setLegend('rivers', RIVER_LEGEND, 'dot');
-  panel.setLegend('buoys', BUOY_LEGEND, 'dot');
-  panel.setLegend('wind', WIND_LEGEND, 'dot');
-  panel.setLegend('radar', RADAR_LEGEND, 'box');
-  panel.setLegend('evac', EVAC_LEGEND, 'box');
-  panel.setLegend('perimeters', PERIMETER_LEGEND, 'box');
-  panel.setLegend('incidents', INCIDENT_LEGEND, 'dot');
-  panel.setLegend('closures', CLOSURE_LEGEND, 'dot');
-  panel.setLegend('traffic', TRAFFIC_LEGEND, 'box');
-  panel.setLegend('trains', TRAIN_LEGEND, 'dot');
-  panel.setLegend('rail', RAIL_LEGEND, 'dot');
-  panel.setLegend('buses', BUS_LEGEND, 'dot');
-  panel.setLegend('outages', OUTAGE_LEGEND, 'dot');
-  panel.setLegend('alerts', SEVERITY_COLORS.slice(0, 4), 'box');
+  const initialLink = parseDeepLink(location.hash, bbox);
+  const deepLink = new DeepLinkSync(initialLink);
+  const map = createMap(bbox, cfg.outline, layers, initialLink);
+  const floatingLegend = new FloatingLegend();
+  const panel = new LayerPanel($('view-bar'), $('layer-list'), (id, on) => {
+    byId.get(id)?.setVisible(on);
+    floatingLegend.setVisible(id, on);
+  });
+  const registerLegend = (id: LayerId, title: string, entries: [string, string][], shape: 'dot' | 'box', float = false) => {
+    panel.setLegend(id, entries, shape);
+    if (float) floatingLegend.register(id, title, entries, shape);
+  };
+  registerLegend('quakes', 'Earthquakes', QUAKE_AGE_BANDS, 'dot', true);
+  registerLegend('flights', 'Flight altitude', FLIGHT_ALT_BANDS, 'dot', true);
+  registerLegend('fires', 'Satellite heat', FIRE_LEGEND, 'dot');
+  registerLegend('smoke', 'Smoke', SMOKE_LEGEND, 'box');
+  registerLegend('air', 'Air quality (PM2.5)', AIR_LEGEND, 'dot', true);
+  registerLegend('cameras', 'Traffic cameras', CAMERA_LEGEND, 'dot');
+  registerLegend('calfire', 'CAL FIRE', CALFIRE_LEGEND, 'dot');
+  registerLegend('webcams', 'Webcams', WEBCAM_LEGEND, 'dot');
+  registerLegend('rivers', 'River stage', RIVER_LEGEND, 'dot', true);
+  registerLegend('buoys', 'Buoys', BUOY_LEGEND, 'dot');
+  registerLegend('wind', 'Wind gusts', WIND_LEGEND, 'dot', true);
+  registerLegend('radar', 'Rain radar', RADAR_LEGEND, 'box', true);
+  registerLegend('evac', 'Evacuations', EVAC_LEGEND, 'box', true);
+  registerLegend('perimeters', 'Fire perimeters', PERIMETER_LEGEND, 'box');
+  registerLegend('incidents', 'CHP incidents', INCIDENT_LEGEND, 'dot');
+  registerLegend('closures', 'Closures & chains', CLOSURE_LEGEND, 'dot');
+  registerLegend('traffic', 'Traffic speeds', TRAFFIC_LEGEND, 'box', true);
+  registerLegend('trains', 'Trains', TRAIN_LEGEND, 'dot');
+  registerLegend('rail', 'Metro rail', RAIL_LEGEND, 'dot');
+  registerLegend('buses', 'Buses', BUS_LEGEND, 'dot');
+  registerLegend('outages', 'Outages', OUTAGE_LEGEND, 'dot', true);
+  registerLegend('alerts', 'Weather alerts', SEVERITY_COLORS.slice(0, 4), 'box', true);
+  if (initialLink.view) {
+    const v = VIEWS.find((x) => x.id === initialLink.view);
+    if (v) panel.applyView(v.layers);
+  }
   const drawer = new Drawer();
+  attachSheetSwipe($('drawer'), $('drawer-grab'), {
+    threshold: 72,
+    onSwipeDown: () => drawer.close(),
+  });
   const internet = new InternetHealth();
   const places = new Places(map);
   const syncZoom = () => panel.setZoom(map.getZoom());
   syncZoom();
   map.on('zoomend', syncZoom);
+  map.on('moveend', () => {
+    const c = map.getCenter();
+    const matched = VIEWS.find((v) => v.layers.every((id) => panel.isOn(id)) && layers.filter((l) => l.id !== 'internet' && panel.isOn(l.id)).length === v.layers.length)?.id;
+    deepLink.update({ lat: c.lat, lon: c.lng, z: map.getZoom(), ...(matched ? { view: matched } : { view: undefined }) });
+  });
 
   // ---- insights, worked out again shortly after new data arrives
   const data: Data = {};
@@ -253,7 +307,15 @@ async function main() {
     window.clearTimeout(insightTimer);
     insightTimer = window.setTimeout(refreshInsights, 400);
   };
-  places.onChange = insightsSoon;
+  places.onChange = () => {
+    insightsSoon();
+    deepLink.tryRestorePlaces((id) => {
+      const p = places.list.find((x) => x.id === id);
+      if (!p) return false;
+      openPlace(p);
+      return true;
+    });
+  };
 
   // ---- clicks: topmost clickable layer wins (flights, quakes, cameras, fires, alerts)
   const clickOrder = [...layers].reverse();
@@ -303,6 +365,7 @@ async function main() {
     if (layer.id === 'webcams' && found.some((f) => f.properties.kind === 'river') && g.type === 'Point') {
       content = el('div', {}, body, gaugeSection(data, g.coordinates as LonLat, (l, f) => openFeature(l, f, true)));
     }
+    if (id !== null) deepLink.update({ sel: { layer: layer.id, id: String(id) } }, true);
     drawer.open(kind, title, content, dispose, layerIcon(layer.id));
   };
 
@@ -341,10 +404,14 @@ async function main() {
     if (p.approx) rows.push(['Position', 'Approximate. Use Move to set it exactly.']);
     rows.push(['Air quality', air ? `PM2.5 AQI ${air.props.aqi} at ${air.props.name}, ${fmtMiles(air.miles)} away` : 'No monitor reporting within 25 mi']);
     const MAX = 15;
+    const ac = new AbortController();
+    const wxBox = el('div', { class: 'place-wx' }, el('p', { class: 'drawer__list' }, 'Loading forecast…'));
     const body = el(
       'div',
       {},
       detailTable(rows),
+      el('h3', { class: 'drawer__sub' }, 'Next 12 hours'),
+      wxBox,
       el('h3', { class: 'drawer__sub' }, `Within ${PLACE_RADIUS_MI} mi`),
       near.length
         ? el('ul', { class: 'events' }, ...near.slice(0, MAX).map((e) => eventRow(e, e.at || e.miles > 0 ? fmtMiles(e.miles) : 'Covers this place', follow)))
@@ -354,7 +421,80 @@ async function main() {
       el('h3', { class: 'drawer__sub' }, 'This place'),
       places.actions(p),
     );
-    drawer.open(p.kind === 'other' ? 'My place' : p.kind === 'home' ? 'My home' : 'My work', p.name, body, undefined, placeIcon(p));
+    deepLink.update({ place: p.id }, true);
+    drawer.open(
+      p.kind === 'other' ? 'My place' : p.kind === 'home' ? 'My home' : 'My work',
+      p.name,
+      body,
+      () => ac.abort(),
+      placeIcon(p),
+    );
+    void fetch(`/api/places/${p.id}/weather`, { credentials: 'same-origin', signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((wx: {
+        summary: string;
+        lowF: number | null;
+        highF: number | null;
+        maxGustMph: number | null;
+        maxPopPct: number | null;
+        hours: { time: number; tempF: number | null; rainIn: number; popPct: number | null }[];
+      }) => {
+        if (ac.signal.aborted) return;
+        const stats = el(
+          'div',
+          { class: 'place-wx__stats mono' },
+          el('div', {}, el('span', {}, 'Low / High'), el('b', {}, wx.lowF !== null && wx.highF !== null ? `${wx.lowF}° / ${wx.highF}°F` : '—')),
+          el('div', {}, el('span', {}, 'Peak gust'), el('b', {}, wx.maxGustMph !== null ? `${wx.maxGustMph} mph` : '—')),
+          el('div', {}, el('span', {}, 'Rain chance'), el('b', {}, wx.maxPopPct !== null ? `${wx.maxPopPct}%` : '—')),
+        );
+        const temps = wx.hours.map((h) => h.tempF).filter((t): t is number => t !== null);
+        const minT = temps.length ? Math.min(...temps) - 2 : 50;
+        const maxT = temps.length ? Math.max(...temps) + 2 : 70;
+        const spanT = Math.max(1, maxT - minT);
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '0 0 240 46');
+        svg.setAttribute('class', 'place-wx__chart');
+        svg.setAttribute('aria-hidden', 'true');
+        const stepX = wx.hours.length > 1 ? 232 / (wx.hours.length - 1) : 0;
+        wx.hours.forEach((h, i) => {
+          if (h.rainIn > 0 || (h.popPct !== null && h.popPct >= 20)) {
+            const barH = Math.max(4, Math.min(34, h.rainIn > 0 ? h.rainIn * 140 : ((h.popPct ?? 0) / 100) * 20));
+            const rect = document.createElementNS(NS, 'rect');
+            rect.setAttribute('x', String(4 + i * stepX - 5));
+            rect.setAttribute('y', String(42 - barH));
+            rect.setAttribute('width', '10');
+            rect.setAttribute('height', String(barH));
+            rect.setAttribute('rx', '2');
+            rect.setAttribute('fill', h.rainIn > 0 ? 'var(--btn)' : 'var(--fill)');
+            rect.setAttribute('opacity', h.rainIn > 0 ? '0.65' : '1');
+            svg.append(rect);
+          }
+        });
+        const pts = wx.hours
+          .map((h, i) => (h.tempF === null ? null : `${(4 + i * stepX).toFixed(1)},${(38 - ((h.tempF - minT) / spanT) * 30).toFixed(1)}`))
+          .filter(Boolean)
+          .join(' ');
+        if (pts) {
+          const line = document.createElementNS(NS, 'polyline');
+          line.setAttribute('points', pts);
+          line.setAttribute('fill', 'none');
+          line.setAttribute('stroke', 'var(--focus)');
+          line.setAttribute('stroke-width', '2');
+          line.setAttribute('stroke-linecap', 'round');
+          line.setAttribute('stroke-linejoin', 'round');
+          svg.append(line);
+        }
+        wxBox.replaceChildren(
+          el('p', { class: 'place-wx__sum' }, wx.summary),
+          stats,
+          svg,
+          el('p', { class: 'drawer__note' }, 'Forecast from NOAA api.weather.gov (rounded to ~1 km).'),
+        );
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) wxBox.replaceChildren(el('p', { class: 'drawer__list' }, 'Forecast temporarily unavailable.'));
+      });
   };
   places.onOpen = (p) => openPlace(p);
   places.onForm = (title, body) => {
@@ -394,7 +534,17 @@ async function main() {
     selected = null;
     current = null;
     trail = [];
+    deepLink.clearSelection();
   };
+  new SearchPalette({
+    data,
+    getEvents: () => events,
+    getPlaces: () => places.list,
+    panel,
+    openPlace: (p) => openPlace(p),
+    openFeature: (layer, id) => openFeature(layer, id),
+    applyView: (ids) => panel.applyView(ids),
+  });
   map.on('click', (e) => {
     if (places.handleClick([e.lngLat.lng, e.lngLat.lat])) return;
     const pad = 4;
@@ -542,6 +692,14 @@ async function main() {
       const layer = byId.get(id);
       if (msg.data && layer) {
         layer.setData(msg.data as FC);
+        deepLink.tryRestoreSelection(id, (l, featId) => {
+          const target = byId.get(l);
+          if (!target) return false;
+          const hit = target.featureById(featId) ? featId : /^\d+$/.test(featId) && target.featureById(Number(featId)) ? Number(featId) : null;
+          if (hit === null) return false;
+          openFeature(l, hit);
+          return true;
+        });
         // Keep an open drawer in step with a moving target (aircraft).
         if (layer.liveDetails && selected === layer && layer.selectedId !== null) {
           const f = layer.featureById(layer.selectedId);

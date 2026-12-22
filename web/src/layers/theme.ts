@@ -1,4 +1,5 @@
 import type { FilterSpecification, Map as MlMap } from 'maplibre-gl';
+import { isDarkTheme, onThemeChange } from '../ui/theme-mode';
 
 /**
  * Light and dark versions of the basemap. Both recolor the same OpenFreeMap
@@ -24,8 +25,6 @@ const DARK: Palette = {
 /** Labels of our own layers that sit straight on the map. */
 const OWN_LABELS = ['calfire-icon', 'buses-label', 'trains-label', 'places-icon', 'wind-arrow'];
 
-const query = window.matchMedia('(prefers-color-scheme: dark)');
-
 /** Once, after the style loads: the woods get a plain fill, and parks are added. */
 function prepare(map: MlMap): void {
   if (map.getLayer('landcover_wood')) {
@@ -44,7 +43,7 @@ function prepare(map: MlMap): void {
 
 /** Apply the current colors. Call again after adding layers of our own. */
 export function paintTheme(map: MlMap): void {
-  const p = query.matches ? DARK : LIGHT;
+  const p = isDarkTheme() ? DARK : LIGHT;
   const set = (id: string, prop: string, value: string) => map.setPaintProperty(id, prop as 'fill-color', value);
   for (const l of map.getStyle().layers) {
     const { id, type } = l;
@@ -90,5 +89,5 @@ export function paintTheme(map: MlMap): void {
 export function followTheme(map: MlMap): void {
   prepare(map);
   paintTheme(map);
-  query.addEventListener('change', () => paintTheme(map));
+  onThemeChange(() => paintTheme(map));
 }

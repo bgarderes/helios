@@ -26,6 +26,7 @@ export default defineConfig({
       }),
       COOKIE_SECURE: bindings.text('true'),
       TRUST_PROXY: bindings.text('true'),
+      PUBLIC_URL: bindings.text('https://helios.bgarderes.workers.dev'),
       SESSION_TTL_HOURS: bindings.text('12'),
       TOMTOM_DAILY_TILE_LIMIT: bindings.text('6000'),
       LOG_LEVEL: bindings.text('info'),

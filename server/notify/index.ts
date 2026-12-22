@@ -6,7 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { loadCache, saveCache } from '../cache.ts';
 import { config } from '../config.ts';
-import { getDb, type Logger } from '../runtime.ts';
+import { getDb, getEnv, type Logger } from '../runtime.ts';
 import { miles } from '../geo.ts';
 import { baselines } from '../history.ts';
 import type { LayerId, PolledSource } from '../sources/source.ts';
@@ -376,14 +376,21 @@ export class Notifier {
     q().put(h.key, h.rank, JSON.stringify(h.places), h.at?.[0] ?? null, h.at?.[1] ?? null, now, held ? 1 : 0, h.title, h.text);
   }
 
+  private alertUrl(placeIds: number[] = []): string | undefined {
+    const base = getEnv('PUBLIC_URL')?.trim().replace(/\/+$/, '');
+    if (!base || !/^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(base)) return undefined;
+    return placeIds.length === 1 && Number.isInteger(placeIds[0]) ? `${base}/#place=${placeIds[0]}` : `${base}/`;
+  }
+
   /** Sends, then remembers: a failed message stays news and is tried again. */
   private async deliver(title: string, hits: Hit[], now: number, urgent: boolean): Promise<void> {
-    await this.post(title, hits.length === 1 ? hits[0].text : bullets(hits), urgent);
+    const placeIds = [...new Set(hits.flatMap((h) => h.places))];
+    await this.post(title, hits.length === 1 ? hits[0].text : bullets(hits), urgent, false, this.alertUrl(placeIds));
     for (const h of hits) this.remember(h, now, false);
   }
 
-  private async post(title: string, text: string, urgent: boolean, test = false): Promise<void> {
-    await send(title, text, urgent);
+  private async post(title: string, text: string, urgent: boolean, test = false, url?: string): Promise<void> {
+    await send(title, text, urgent, url ?? this.alertUrl());
     this.lastError = null;
     this.waitUntil = 0;
     q().log(Date.now(), title, text, urgent ? 1 : 0, test ? 1 : 0);

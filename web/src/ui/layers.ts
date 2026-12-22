@@ -237,6 +237,10 @@ export class LayerPanel {
   }
 
   /** Turn exactly these layers on. */
+  applyView(ids: LayerId[]): void {
+    this.apply(ids);
+  }
+
   private apply(ids: LayerId[]): void {
     for (const [id, r] of this.rows) if (!r.def.noMap && this.enabled.has(id) !== ids.includes(id)) this.turn(id, ids.includes(id));
   }

@@ -30,7 +30,29 @@ interface GridData {
     windGust?: GridSeries;
     windSpeed?: GridSeries;
     quantitativePrecipitation?: GridSeries;
+    probabilityOfPrecipitation?: GridSeries;
   };
+}
+
+export interface PlaceForecastHour {
+  time: number;
+  tempF: number | null;
+  gustMph: number | null;
+  rainIn: number;
+  popPct: number | null;
+}
+
+export interface PlaceForecast {
+  updatedAt: number;
+  summary: string;
+  tempNowF: number | null;
+  lowF: number | null;
+  highF: number | null;
+  maxGustMph: number | null;
+  rainTotalIn: number;
+  rainStartAt: number | null;
+  maxPopPct: number | null;
+  hours: PlaceForecastHour[];
 }
 
 /** Parses ISO 8601 duration in hours/days (e.g. PT1H, PT3H, P1D). */
@@ -136,4 +158,107 @@ export async function loadNwsWeather(places: AlertPlace[], now: number, userAgen
     out.set(p.id, w);
   }
   return out;
+}
+
+const FORECAST_HOURS = 12;
+const FORECAST_CACHE_MS = 15 * 60_000;
+const ptHourFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' });
+
+function valueAt(series: GridSeries | undefined, at: number): number | null {
+  for (const item of series?.values ?? []) {
+    if (item.value === null) continue;
+    const r = parseRange(item.validTime);
+    if (r && r[0] <= at && at < r[1]) return item.value;
+  }
+  return null;
+}
+
+export function parseNwsForecast(data: GridData, now = Date.now()): PlaceForecast {
+  const props = data.properties ?? {};
+  const startHour = Math.floor(now / HOUR) * HOUR;
+  const gustSeries = props.windGust?.values?.length ? props.windGust : props.windSpeed;
+  const hours: PlaceForecastHour[] = [];
+  let lowF = Infinity;
+  let highF = -Infinity;
+  let maxGustMph = 0;
+  let rainTotalIn = 0;
+  let rainStartAt: number | null = null;
+  let maxPopPct = 0;
+  let hasPop = false;
+  let hasGust = false;
+
+  for (let i = 0; i < FORECAST_HOURS; i++) {
+    const t0 = startHour + i * HOUR;
+    const t1 = t0 + HOUR;
+    const rawT = valueAt(props.temperature, t0 + 30 * 60_000);
+    const tempF = rawT === null ? null : Math.round(toF(rawT, props.temperature?.uom));
+    if (tempF !== null) {
+      lowF = Math.min(lowF, tempF);
+      highF = Math.max(highF, tempF);
+    }
+    const rawG = valueAt(gustSeries, t0 + 30 * 60_000);
+    const gustMph = rawG === null ? null : Math.round(toMph(rawG, gustSeries?.uom));
+    if (gustMph !== null) {
+      hasGust = true;
+      maxGustMph = Math.max(maxGustMph, gustMph);
+    }
+    const rawP = valueAt(props.probabilityOfPrecipitation, t0 + 30 * 60_000);
+    const popPct = rawP === null ? null : Math.max(0, Math.min(100, Math.round(rawP)));
+    if (popPct !== null) {
+      hasPop = true;
+      maxPopPct = Math.max(maxPopPct, popPct);
+    }
+    let rainIn = 0;
+    for (const item of props.quantitativePrecipitation?.values ?? []) {
+      if (item.value === null || item.value <= 0) continue;
+      const r = parseRange(item.validTime);
+      if (!r || r[1] <= t0 || r[0] >= t1) continue;
+      const overlap = Math.min(r[1], t1) - Math.max(r[0], t0);
+      rainIn += toInches(item.value * Math.max(0, Math.min(1, overlap / (r[1] - r[0]))), props.quantitativePrecipitation?.uom);
+    }
+    rainTotalIn += rainIn;
+    if (rainStartAt === null && (rainIn >= 0.01 || (popPct !== null && popPct >= 40))) rainStartAt = t0;
+    hours.push({ time: t0, tempF, gustMph, rainIn: Math.round(rainIn * 100) / 100, popPct });
+  }
+
+  const rainRounded = Math.round(rainTotalIn * 100) / 100;
+  let summary = 'Dry next 12 h';
+  if (rainStartAt !== null) {
+    const soon = rainStartAt <= startHour;
+    const when = soon ? 'now' : `around ${ptHourFmt.format(rainStartAt)}`;
+    const verb = rainRounded >= 0.02 || maxPopPct >= 50 ? 'Rain likely' : 'Chance of rain';
+    summary = `${verb} ${when}${rainRounded >= 0.01 ? ` · ${rainRounded.toFixed(2)} in` : ''}`;
+  } else if (hasPop && maxPopPct >= 20) {
+    summary = `Slight chance of rain (${maxPopPct}%)`;
+  }
+
+  return {
+    updatedAt: now,
+    summary,
+    tempNowF: hours[0]?.tempF ?? null,
+    lowF: Number.isFinite(lowF) ? lowF : null,
+    highF: Number.isFinite(highF) ? highF : null,
+    maxGustMph: hasGust ? maxGustMph : null,
+    rainTotalIn: rainRounded,
+    rainStartAt,
+    maxPopPct: hasPop ? maxPopPct : null,
+    hours,
+  };
+}
+
+export async function loadPlaceForecast(place: AlertPlace, userAgent: string, now = Date.now()): Promise<PlaceForecast> {
+  const rLat = place.lat.toFixed(2);
+  const rLon = place.lon.toFixed(2);
+  const cacheKey = `nws-forecast:${rLat},${rLon}`;
+  const hit = loadCache<PlaceForecast>(cacheKey, FORECAST_CACHE_MS);
+  if (hit?.value && Array.isArray(hit.value.hours)) return hit.value;
+  const gridUrl = await resolveGridUrl(place, userAgent);
+  const res = await fetch(gridUrl, {
+    headers: { 'User-Agent': userAgent, Accept: 'application/geo+json' },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from api.weather.gov grid`);
+  const parsed = parseNwsForecast((await res.json()) as GridData, now);
+  saveCache(cacheKey, parsed);
+  return parsed;
 }

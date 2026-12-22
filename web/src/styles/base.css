@@ -28,7 +28,7 @@
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI', sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --ink: #f5f5f7;
     --ink-2: #b0b0b8;
     --glass: rgba(36, 37, 41, 0.86);
@@ -49,6 +49,31 @@
     --land: #212327;
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #f5f5f7;
+  --ink-2: #b0b0b8;
+  --glass: rgba(36, 37, 41, 0.86);
+  --edge: rgba(255, 255, 255, 0.14);
+  --hair: rgba(235, 235, 245, 0.16);
+  --fill: rgba(118, 118, 128, 0.32);
+  --fill-2: rgba(118, 118, 128, 0.2);
+  --sel: #6a6a70;
+  --solid: #2c2d31;
+  --panel-solid: #242529;
+  --link: #6cb4ff;
+  --btn: #0974df;
+  --focus: #6cb4ff;
+  --switch-off: #58585e;
+  --ok: #2fb350;
+  --warn: #ffb454;
+  --bad: #ff8d85;
+  --land: #212327;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 *,

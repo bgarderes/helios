@@ -8,6 +8,11 @@
     <meta name="theme-color" content="#f5f2ec" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#212327" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Helios" />
     <title>Helios</title>
   </head>
   <body class="dash" data-ready="false" data-tab="now">
@@ -47,8 +52,17 @@
     </header>
 
     <div class="tools glass">
-      <b id="clock-pt" class="tools__clock"></b>
-      <span id="clock-utc" class="tools__utc"></span>
+      <div class="tools__time">
+        <b id="clock-pt" class="tools__clock"></b>
+        <span id="clock-utc" class="tools__utc"></span>
+      </div>
+      <span class="tools__sep" aria-hidden="true"></span>
+      <button id="search-open" class="icon-btn" type="button" aria-label="Search (Cmd+K)" title="Search (Cmd+K or /)">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35" /></svg>
+      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Theme: Auto" title="Theme: Auto (match device)">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9ZM12 3v18" /></svg>
+      </button>
       <button id="notify-bell" class="icon-btn" type="button" aria-label="Phone alerts" title="Phone alerts">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V10.5a6 6 0 0 1 12 0V16l1.5 2h-15L6 16ZM10 21h4" /></svg>
       </button>
@@ -70,13 +84,15 @@
     </div>
 
     <div id="rain" class="rain glass" role="group" aria-label="Rain over time" hidden>
-      <button id="rain-play" class="round-btn" type="button" aria-label="Play">
+      <button id="rain-play" class="round-btn" type="button" aria-label="Play (Space)" title="Play / Pause (Space)">
         <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z" /></svg>
       </button>
       <div class="rain__main">
         <p class="rain__text"><b id="rain-when"></b><span id="rain-what"></span><button id="rain-now" class="linklike" type="button" hidden>Now</button></p>
         <input id="rain-slider" class="rain__slider" type="range" min="0" max="0" step="1" value="0" aria-label="Time" />
+        <div id="rain-ticks" class="rain__ticks" aria-hidden="true"></div>
       </div>
+      <div id="rain-legend" class="rain__legend" aria-hidden="true"></div>
     </div>
 
     <div id="pick-hint" class="pick glass" role="status" hidden>
@@ -85,6 +101,7 @@
     </div>
 
     <aside id="drawer" class="drawer glass" aria-labelledby="drawer-title" hidden>
+      <button id="drawer-grab" class="drawer__grab" type="button" aria-label="Swipe down to close"></button>
       <button id="drawer-back" class="linklike drawer__back" type="button" hidden>
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>Back
       </button>

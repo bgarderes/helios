@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { makeAreaChecker, parseCcFeatures, parseLcsFeatures, type CcRecord, type LcsRecord } from '../shared/closures-parse.ts';
 import { cropGrid, radarBoxHeight, RADAR_PALETTE, renderForecastPalette, samplePatch } from '../shared/grib.ts';
 import { encrypt } from '../server/notify/bark.ts';
+import { parseNwsForecast } from '../server/notify/nws-brief.ts';
+import { formatDeepLink, parseDeepLink, sanitizeHashForLogin } from '../web/src/ui/deeplink.ts';
 import { hashAccessKey, parseCookie, timingSafeEqualBytes, verifyAccessKey } from '../worker/auth.ts';
 
 test('Bark WebCrypto AES-256-GCM decrypts identically with Node crypto', async () => {
@@ -101,4 +103,63 @@ test('shared/grib crop, bilinear sample, and palette rendering', () => {
   assert.equal(rendered.width, 40);
   assert.equal(rendered.height, radarBoxHeight(40));
   assert.ok(rendered.pixels.some((p) => p > 0 && p < RADAR_PALETTE.length));
+});
+
+test('parseNwsForecast summarizes rain timing, temps, gusts, and dry case', () => {
+  const base = Date.UTC(2026, 11, 22, 16, 0, 0); // 8:00 AM PT
+  const tIso = (offsetH: number) => `${new Date(base + offsetH * 3_600_000).toISOString()}/PT1H`;
+  const wet = parseNwsForecast(
+    {
+      properties: {
+        temperature: { uom: 'wmoUnit:degC', values: [{ validTime: `${new Date(base).toISOString()}/PT12H`, value: 15 }] },
+        windGust: { uom: 'wmoUnit:km_h-1', values: [{ validTime: tIso(2), value: 32.1869 }] },
+        probabilityOfPrecipitation: { values: [{ validTime: tIso(3), value: 70 }] },
+        quantitativePrecipitation: { uom: 'wmoUnit:mm', values: [{ validTime: tIso(3), value: 5.08 }] },
+      },
+    },
+    base,
+  );
+  assert.equal(wet.hours.length, 12);
+  assert.equal(wet.lowF, 59);
+  assert.equal(wet.highF, 59);
+  assert.equal(wet.maxGustMph, 20);
+  assert.equal(wet.maxPopPct, 70);
+  assert.equal(wet.rainTotalIn, 0.2);
+  assert.match(wet.summary, /^Rain likely around 11:00 AM/);
+
+  const dry = parseNwsForecast({ properties: {} }, base);
+  assert.equal(dry.summary, 'Dry next 12 h');
+  assert.equal(dry.rainTotalIn, 0);
+});
+
+test('deeplink parse, format, validation, and login hash sanitization', () => {
+  const bbox = { south: 32.5, north: 35.45, west: -121.0, east: -114.1 };
+  const h = formatDeepLink({ view: 'fire', lat: 34.0522, lon: -118.2437, z: 11.2, sel: { layer: 'quakes', id: 'ci12345' } });
+  const p = parseDeepLink(h, bbox);
+  assert.equal(p.view, 'fire');
+  assert.equal(p.lat, 34.052);
+  assert.equal(p.lon, -118.244);
+  assert.equal(p.z, 11.2);
+  assert.deepEqual(p.sel, { layer: 'quakes', id: 'ci12345' });
+
+  const placeOnly = parseDeepLink('#place=7', bbox);
+  assert.equal(placeOnly.place, 7);
+
+  const bad = parseDeepLink('#view=evil&lat=999&lon=999&z=99&sel=bad:<script>&place=-1', bbox);
+  assert.deepEqual(bad, {});
+
+  assert.equal(sanitizeHashForLogin('#place=2'), '#place=2');
+  assert.equal(sanitizeHashForLogin('#javascript:alert(1)'), '');
+  assert.equal(sanitizeHashForLogin('#<script>'), '');
+});
+
+test('Bark WebCrypto encrypts tap-through url inside AES-256-GCM payload', async () => {
+  const key = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6';
+  const plaintext = JSON.stringify({ title: 'Alert', body: 'Nearby', url: 'https://helios.bgarderes.workers.dev/#place=2' });
+  const sealed = await encrypt(plaintext, key);
+  const raw = Buffer.from(sealed.ciphertext, 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, sealed.iv);
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  const decrypted = JSON.parse(Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString('utf8'));
+  assert.equal(decrypted.url, 'https://helios.bgarderes.workers.dev/#place=2');
 });

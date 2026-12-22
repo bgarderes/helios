@@ -9,7 +9,7 @@ import { area, config } from '../server/config.ts';
 import { areaOutline, inBBox } from '../server/geo.ts';
 import { baselines, initHistorySchema, pruneHistory, record } from '../server/history.ts';
 import { initNotifySchema, Notifier } from '../server/notify/index.ts';
-import { loadNwsWeather } from '../server/notify/nws-brief.ts';
+import { loadNwsWeather, loadPlaceForecast } from '../server/notify/nws-brief.ts';
 import { KINDS } from '../server/notify/rules.ts';
 import { createConsoleLogger, setDb, setWorkerRuntime, withFetchSlot, type SqlDb } from '../server/runtime.ts';
 import { airSource } from '../server/sources/air.ts';
@@ -53,6 +53,7 @@ export interface WorkerEnv {
   HELIOS_HUB: DurableObjectNamespace<HeliosHub>;
   COOKIE_SECURE?: string;
   TRUST_PROXY?: string;
+  PUBLIC_URL?: string;
   SESSION_TTL_HOURS?: string;
   TOMTOM_DAILY_TILE_LIMIT?: string;
   LOG_LEVEL?: string;
@@ -646,6 +647,20 @@ export class HeliosHub extends DurableObject<WorkerEnv> {
         Date.now(),
       );
       return json(this.listPlaces());
+    }
+    const placeWeatherMatch = /^\/api\/places\/(\d+)\/weather$/.exec(path);
+    if (placeWeatherMatch && method === 'GET') {
+      const id = Number(placeWeatherMatch[1]);
+      const row = this.ctx.storage.sql
+        .exec('SELECT id, name, lon, lat FROM places WHERE id = ?', id)
+        .toArray()[0] as { id: number; name: string; lon: number; lat: number } | undefined;
+      if (!row) return json({ error: 'not_found' }, 404);
+      try {
+        const forecast = await loadPlaceForecast(row, config.userAgent);
+        return json(forecast, 200, { 'Cache-Control': 'private, max-age=300' });
+      } catch {
+        return json({ error: 'weather_unavailable' }, 502);
+      }
     }
     const placeMatch = /^\/api\/places\/(\d+)$/.exec(path);
     if (placeMatch) {

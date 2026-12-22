@@ -71,15 +71,17 @@ export class SendError extends Error {
   }
 }
 
-export async function send(title: string, text: string, urgent: boolean): Promise<void> {
+export async function send(title: string, text: string, urgent: boolean, url?: string): Promise<void> {
   const problem = setupProblem();
   if (problem) throw new SendError(problem, 15 * 60_000);
   const key = barkKey();
   const secret = barkSecret();
+  const safeUrl = url && /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=-]*)?$/.test(url) ? url : undefined;
   const message = {
     title: fit(title, 250),
     body: fit(text, 1500),
     group: 'Helios',
+    ...(safeUrl ? { url: safeUrl } : {}),
     ...(urgent ? { level: 'critical', volume: URGENT_VOLUME } : { level: 'active' }),
   };
   const payload = secret ? await encrypt(JSON.stringify(message), secret) : message;

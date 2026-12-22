@@ -2,6 +2,10 @@ import '@fontsource-variable/inter/wght.css';
 import './styles/base.css';
 import './styles/login.css';
 import { logoSvg } from './ui/logo';
+import { applySavedTheme } from './ui/theme-mode';
+import { sanitizeHashForLogin } from './ui/deeplink';
+
+applySavedTheme();
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -13,10 +17,12 @@ const password = $<HTMLInputElement>('password');
 const message = $('message');
 const submit = $<HTMLButtonElement>('submit');
 
+const nextAfterLogin = () => `/${sanitizeHashForLogin(location.hash)}`;
+
 // Already signed in? Go straight to the map.
 fetch('/api/session', { credentials: 'same-origin' })
   .then((r) => {
-    if (r.ok) location.replace('/');
+    if (r.ok) location.replace(nextAfterLogin());
   })
   .catch(() => {});
 
@@ -55,7 +61,7 @@ form.addEventListener('submit', async (e) => {
     });
     if (res.status === 204) {
       submit.textContent = 'Signed In';
-      location.replace('/');
+      location.replace(nextAfterLogin());
       return;
     }
     password.value = '';

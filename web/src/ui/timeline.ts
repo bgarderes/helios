@@ -1,4 +1,4 @@
-import type { RadarLayer } from '../layers/radar';
+import { RADAR_LEGEND, type RadarLayer } from '../layers/radar';
 
 const PT = 'America/Los_Angeles';
 const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: PT, hour: 'numeric', minute: '2-digit' });
@@ -18,6 +18,8 @@ export class RainBar {
   private when = document.getElementById('rain-when')!;
   private what = document.getElementById('rain-what')!;
   private mark = document.getElementById('rain-now') as HTMLButtonElement;
+  private ticks = document.getElementById('rain-ticks')!;
+  private swatchRow = document.getElementById('rain-legend')!;
   private layer: RadarLayer;
   private index = 0;
   /** Stay on the newest picture as new ones arrive, until the user moves away. */
@@ -53,6 +55,39 @@ export class RainBar {
       }
       this.go(this.index, this.live);
     };
+    this.swatchRow.replaceChildren(
+      ...RADAR_LEGEND.map(([label, color]) => {
+        const s = document.createElement('span');
+        s.className = 'rain__sw';
+        s.style.setProperty('--c', color);
+        s.title = label;
+        return s;
+      }),
+    );
+    document.addEventListener('keydown', (e) => {
+      if (this.box.hidden) return;
+      if (document.querySelector('dialog[open]')) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (e.code === 'Space' && (!t || t === document.body || t.id === 'map' || this.box.contains(t))) {
+        if (t?.tagName === 'BUTTON') return;
+        e.preventDefault();
+        if (this.timer) this.stop();
+        else this.start();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        this.stop();
+        this.go(this.index - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        this.stop();
+        this.go(this.index + 1);
+      } else if (e.key === '0' || e.key === 'Home') {
+        e.preventDefault();
+        this.stop();
+        this.go(this.layer.nowIndex);
+      }
+    });
     this.render();
   }
 
@@ -115,8 +150,32 @@ export class RainBar {
     // Where the radar ends and the forecast begins.
     const split = frames.length > 1 ? (this.layer.nowIndex / (frames.length - 1)) * 100 : 0;
     this.slider.style.setProperty('--now', `${split}%`);
+    this.renderTicks(frames.length, this.layer.nowIndex);
     this.mark.hidden = this.index === this.layer.nowIndex;
-    this.play.setAttribute('aria-label', this.timer ? 'Pause' : 'Play');
+    this.play.setAttribute('aria-label', this.timer ? 'Pause (Space)' : 'Play (Space)');
     this.play.querySelector('path')!.setAttribute('d', this.timer ? PAUSE : PLAY);
+  }
+
+  private renderTicks(total: number, nowIdx: number): void {
+    if (total < 2) {
+      this.ticks.replaceChildren();
+      return;
+    }
+    const items: HTMLElement[] = [];
+    const add = (idx: number, label: string, cls = '') => {
+      if (idx < 0 || idx >= total) return;
+      const s = document.createElement('span');
+      s.className = `rain__tick ${cls}`.trim();
+      s.style.left = `${(idx / (total - 1)) * 100}%`;
+      s.textContent = label;
+      items.push(s);
+    };
+    if (nowIdx > 1) add(0, '−1h');
+    add(nowIdx, 'Now', 'rain__tick--now');
+    const fcCount = total - 1 - nowIdx;
+    for (const h of [3, 6, 9, 12]) {
+      if (h <= fcCount) add(nowIdx + h, `+${h}h`);
+    }
+    this.ticks.replaceChildren(...items);
   }
 }
