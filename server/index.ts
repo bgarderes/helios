@@ -243,14 +243,18 @@ function closeEndedSessions(): void {
   for (const c of clients) if (!getSession(c.token)) c.socket.close(4401, 'session ended');
 }
 
-function broadcast(message: unknown): void {
-  const data = JSON.stringify(message);
+function broadcastRaw(data: string): void {
   for (const c of clients) if (c.socket.readyState === c.socket.OPEN) c.socket.send(data);
 }
 
+function broadcast(message: unknown): void {
+  if (clients.size === 0) return;
+  broadcastRaw(JSON.stringify(message));
+}
+
 /** Every source reports through here: on to the browsers, and a few totals into the history. */
-function onLayer(m: LayerMessage): void {
-  broadcast(m);
+function onLayer(m: LayerMessage, rawJson?: string): void {
+  if (clients.size > 0) broadcastRaw(rawJson ?? JSON.stringify(m));
   if (m.data) notifier.changed(m.id);
   // Partial results would look like a quiet hour, so they are left out.
   if (m.status.state !== 'ok' || m.status.note || (m.id !== 'incidents' && m.id !== 'outages')) return;
@@ -324,7 +328,7 @@ app.get('/ws', { websocket: true }, (socket, req) => {
   const client: Client = { socket, token: req.cookies[SESSION_COOKIE] };
   clients.add(client);
   socket.send(JSON.stringify({ type: 'hello', serverTime: Date.now(), user: req.session!.username }));
-  for (const s of sources) socket.send(JSON.stringify(s.snapshot()));
+  for (const s of sources) socket.send(s.snapshotJson());
   socket.send(JSON.stringify({ type: 'baselines', list: baselines() }));
   onClientsChanged();
   socket.on('message', () => {

@@ -4,8 +4,10 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
-import { makeAreaChecker, parseCcFeatures, parseLcsFeatures, type CcRecord, type LcsRecord } from '../shared/closures-parse.ts';
-import { cropGrid, radarBoxHeight, RADAR_PALETTE, renderForecastPalette, samplePatch } from '../shared/grib.ts';
+import { buildRingTester, makeAreaChecker, parseCcFeatures, parseLcsFeatures, type CcRecord, type LcsRecord } from '../shared/closures-parse.ts';
+import { cropGrid, radarBoxHeight, RADAR_PALETTE, RADAR_PALETTE_U32, renderForecastPalette, renderForecastRgba32, samplePatch } from '../shared/grib.ts';
+import { createConsoleLogger } from '../server/runtime.ts';
+import { PolledSource, type LayerMessage } from '../server/sources/source.ts';
 import { encrypt } from '../server/notify/bark.ts';
 import { parseNwsForecast } from '../server/notify/nws-brief.ts';
 import { formatDeepLink, parseDeepLink, sanitizeHashForLogin } from '../web/src/ui/deeplink.ts';
@@ -162,4 +164,116 @@ test('Bark WebCrypto encrypts tap-through url inside AES-256-GCM payload', async
   decipher.setAuthTag(raw.subarray(raw.length - 16));
   const decrypted = JSON.parse(Buffer.concat([decipher.update(raw.subarray(0, raw.length - 16)), decipher.final()]).toString('utf8'));
   assert.equal(decrypted.url, 'https://helios.bgarderes.workers.dev/#place=2');
+});
+
+test('buildRingTester matches ray-casting across concave polygon and hole', () => {
+  const concave: [number, number][] = [
+    [-120, 33], [-116, 33], [-116, 35], [-118, 35], [-118, 34], [-119, 34], [-119, 35], [-120, 35], [-120, 33],
+  ];
+  const ray = (lon: number, lat: number, ring: [number, number][]) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  const fast = buildRingTester(concave, 16);
+  for (let lat = 32.5; lat <= 35.5; lat += 0.13) {
+    for (let lon = -120.5; lon <= -115.5; lon += 0.17) {
+      assert.equal(fast(lon, lat), ray(lon, lat, concave), `mismatch at ${lon},${lat}`);
+    }
+  }
+});
+
+test('RADAR_PALETTE_U32 and renderForecastRgba32 match RADAR_PALETTE exactly', () => {
+  assert.equal(RADAR_PALETTE_U32.length, RADAR_PALETTE.length);
+  for (let i = 0; i < RADAR_PALETTE.length; i++) {
+    const [r, g, b, a] = RADAR_PALETTE[i];
+    assert.equal(RADAR_PALETTE_U32[i], ((a << 24) | (b << 16) | (g << 8) | r) >>> 0);
+  }
+  const grid = {
+    nx: 4,
+    ny: 4,
+    locate: (lon: number, lat: number): [number, number] => [(lon + 125) / 4, (lat - 31) / 2],
+    values: new Float32Array([0, 10, 20, 30, 5, 15, 25, 35, 12, 22, 32, 42, 0, 8, 48, 65]),
+  };
+  const patch = cropGrid(grid);
+  const pal = renderForecastPalette(patch, 40);
+  const rgba = renderForecastRgba32(patch, 40);
+  assert.equal(rgba.width, pal.width);
+  assert.equal(rgba.height, pal.height);
+  for (let i = 0; i < pal.pixels.length; i++) {
+    assert.equal(rgba.rgba32[i], RADAR_PALETTE_U32[pal.pixels[i]]);
+  }
+
+  // Exercise the Lambert CSR RasterPlan path against the fallback reference path.
+  const deg = Math.PI / 180;
+  const R = 6_371_229;
+  const p1 = 38.5 * deg;
+  const t = (lat: number) => Math.tan(Math.PI / 4 + lat / 2);
+  const n = Math.sin(p1);
+  const f = (Math.cos(p1) * t(p1) ** n) / n;
+  const lonV = -97.5 * deg;
+  const project = (lon: number, lat: number): [number, number] => {
+    const rho = (R * f) / t(lat) ** n;
+    let d = lon - lonV;
+    d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    return [rho * Math.sin(n * d), -rho * Math.cos(n * d)];
+  };
+  const [x0, y0] = project(-126 * deg, 30 * deg);
+  const dx = 150_000;
+  const dy = 150_000;
+  const meta = { sig: 'syn-test', R, n, f, lonV, x0, y0, dx, dy, fullNx: 10, fullNy: 10, cropX0: 0, cropY0: 0 };
+  const locate = (lon: number, lat: number): [number, number] => {
+    const [px, py] = project(lon * deg, lat * deg);
+    return [(px - x0) / dx, (py - y0) / dy];
+  };
+  const vals = new Float32Array(100);
+  for (let i = 0; i < 100; i++) vals[i] = i % 3 === 0 ? 0 : (i * 7) % 68;
+  const csrPal = renderForecastPalette({ nx: 10, ny: 10, locate, values: vals, meta }, 60);
+  const csrRgba = renderForecastRgba32({ nx: 10, ny: 10, locate, values: vals, meta }, 60);
+  const refPal = renderForecastPalette({ nx: 10, ny: 10, locate, values: vals }, 60);
+  // Copy csrPal.pixels before any other call reuses the scratch buffer.
+  assert.deepEqual(Array.from(csrPal.pixels), Array.from(refPal.pixels));
+  assert.ok(csrPal.pixels.some((p) => p > 0));
+  for (let i = 0; i < refPal.pixels.length; i++) {
+    assert.equal(csrRgba.rgba32[i], RADAR_PALETTE_U32[refPal.pixels[i]]);
+  }
+});
+
+test('PolledSource snapshotJson and rawJson match JSON.stringify(snapshot())', async () => {
+  const emitted: { msg: LayerMessage; raw?: string }[] = [];
+  let seq = 0;
+  let shouldFail = false;
+  const src = new PolledSource(
+    {
+      id: 'quakes',
+      intervalMs: 60_000,
+      async fetch() {
+        if (shouldFail) throw new Error('boom');
+        return { type: 'FeatureCollection', features: [{ type: 'Feature', id: `q${seq}`, geometry: null, properties: {} }] };
+      },
+    },
+    (msg, raw) => emitted.push({ msg, raw }),
+    createConsoleLogger('error'),
+  );
+  await src.pollOnce();
+  assert.equal(emitted.length, 1);
+  assert.ok(emitted[0].raw);
+  assert.equal(emitted[0].raw, JSON.stringify(emitted[0].msg));
+  assert.equal(src.snapshotJson(), JSON.stringify(src.snapshot()));
+
+  // Unchanged payload omits data and invalidates cached snapshotJson with new status.
+  await src.pollOnce();
+  assert.equal(emitted[1].raw, undefined);
+  assert.equal(emitted[1].msg.data, undefined);
+  assert.equal(src.snapshotJson(), JSON.stringify(src.snapshot()));
+
+  // Error invalidates cache cleanly.
+  shouldFail = true;
+  await src.pollOnce();
+  assert.equal(emitted[2].msg.status.state, 'failed');
+  assert.equal(src.snapshotJson(), JSON.stringify(src.snapshot()));
 });

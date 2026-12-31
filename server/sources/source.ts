@@ -65,10 +65,12 @@ export class PolledSource {
   private inFlight = false;
   private failures = 0;
   private lastJson = '';
-  private emit: (m: LayerMessage) => void;
+  private cachedSnapshotJson = '';
+  private cachedEmitJson = '';
+  private emit: (m: LayerMessage, rawJson?: string) => void;
   private log: Logger;
 
-  constructor(opts: SourceOptions, emit: (m: LayerMessage) => void, log: Logger) {
+  constructor(opts: SourceOptions, emit: (m: LayerMessage, rawJson?: string) => void, log: Logger) {
     this.id = opts.id;
     this.intervalMs = opts.intervalMs;
     this.opts = opts;
@@ -85,12 +87,34 @@ export class PolledSource {
     return { type: 'layer', id: this.id, status: this.status, ...(this.data ? { data: this.data } : {}) };
   }
 
+  /** Pre-serialized snapshot JSON, cached until the next poll updates state/data. */
+  snapshotJson(): string {
+    if (!this.cachedSnapshotJson) {
+      this.cachedSnapshotJson = JSON.stringify(this.snapshot());
+    }
+    return this.cachedSnapshotJson;
+  }
+
+  /** Lazily returns the serialized JSON of the most recent emitted message. */
+  emitJson(msg: LayerMessage): string {
+    if (this.cachedEmitJson) return this.cachedEmitJson;
+    if (msg.data) {
+      this.cachedEmitJson = this.snapshotJson();
+      return this.cachedEmitJson;
+    }
+    this.cachedEmitJson = JSON.stringify(msg);
+    return this.cachedEmitJson;
+  }
+
   checkMissingKey(): boolean {
     const missing = this.opts.missingKey?.();
     if (!missing) return false;
     if (this.status.state !== 'nokey') {
       this.status = { state: 'nokey', error: missing };
-      this.emit({ type: 'layer', id: this.id, status: this.status });
+      this.cachedSnapshotJson = '';
+      this.cachedEmitJson = '';
+      const msg: LayerMessage = { type: 'layer', id: this.id, status: this.status };
+      this.emit(msg);
       this.log.warn(missing);
     }
     this.nextDueAt = Infinity;
@@ -141,9 +165,9 @@ export class PolledSource {
       const { note, detail, count = undefined, ...data } = await this.opts.fetch(
         AbortSignal.timeout(this.opts.timeoutMs ?? 30_000),
       );
-      const json = JSON.stringify(data);
-      const changed = json !== this.lastJson;
-      this.lastJson = json;
+      const dataJson = JSON.stringify(data);
+      const changed = dataJson !== this.lastJson;
+      this.lastJson = dataJson;
       this.data = data;
       this.failures = 0;
       this.status = {
@@ -154,12 +178,25 @@ export class PolledSource {
         ...(note ? { note } : {}),
         ...(detail ? { detail } : {}),
       };
-      this.emit({ type: 'layer', id: this.id, status: this.status, ...(changed ? { data } : {}) });
+      this.cachedSnapshotJson = '';
+      this.cachedEmitJson = '';
+      const msg: LayerMessage = { type: 'layer', id: this.id, status: this.status, ...(changed ? { data } : {}) };
+      if (changed) {
+        // Embed already-serialized data string to avoid double JSON.stringify.
+        const raw = `{"type":"layer","id":${JSON.stringify(this.id)},"status":${JSON.stringify(this.status)},"data":${dataJson}}`;
+        this.cachedSnapshotJson = raw;
+        this.cachedEmitJson = raw;
+        this.emit(msg, raw);
+      } else {
+        this.emit(msg);
+      }
       this.log.debug({ count: data.features.length, ms: Date.now() - started }, 'updated');
     } catch (err) {
       this.failures++;
       const message = err instanceof Error ? err.message : String(err);
       this.status = { ...this.status, state: 'failed', lastAttempt: started, error: message };
+      this.cachedSnapshotJson = '';
+      this.cachedEmitJson = '';
       this.emit({ type: 'layer', id: this.id, status: this.status });
       this.log.warn({ err: message, failures: this.failures }, 'poll failed');
     } finally {

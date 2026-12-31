@@ -76,8 +76,34 @@ function inRing([lon, lat]: LonLat, ring: number[][]): boolean {
   return inside;
 }
 
+const geomBboxCache = new WeakMap<GeoJSON.Geometry, [number, number, number, number]>();
+function geomBbox(g: GeoJSON.Geometry): [number, number, number, number] | null {
+  if (g.type !== 'Polygon' && g.type !== 'MultiPolygon') return null;
+  const hit = geomBboxCache.get(g);
+  if (hit) return hit;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  for (const rings of polys) {
+    const outer = rings[0];
+    if (!outer) continue;
+    for (let i = 0; i < outer.length; i++) {
+      const x = outer[i][0];
+      const y = outer[i][1];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const b: [number, number, number, number] = [minX, minY, maxX, maxY];
+  geomBboxCache.set(g, b);
+  return b;
+}
+
 export function covers(g: GeoJSON.Geometry | null | undefined, p: LonLat): boolean {
   if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return false;
+  const b = geomBbox(g);
+  if (b && (p[0] < b[0] || p[0] > b[2] || p[1] < b[1] || p[1] > b[3])) return false;
   const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
   return polys.some((rings) => inRing(p, rings[0]) && !rings.slice(1).some((h) => inRing(p, h)));
 }
@@ -86,7 +112,13 @@ export function covers(g: GeoJSON.Geometry | null | undefined, p: LonLat): boole
 function milesToArea(g: GeoJSON.Geometry | undefined, p: LonLat): number {
   if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return Infinity;
   if (covers(g, p)) return 0;
+  const b = geomBbox(g);
   const kx = Math.cos((p[1] * Math.PI) / 180);
+  if (b) {
+    const dx = p[0] < b[0] ? b[0] - p[0] : p[0] > b[2] ? p[0] - b[2] : 0;
+    const dy = p[1] < b[1] ? b[1] - p[1] : p[1] > b[3] ? p[1] - b[3] : 0;
+    if (Math.hypot(dx * kx, dy) * (Math.PI / 180) * 3958.8 > 25) return Infinity;
+  }
   let best = Infinity;
   for (const ring of (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).flat())
     for (let i = 1; i < ring.length; i++) {
@@ -110,6 +142,17 @@ function ago(t: number, now: number): string {
 }
 
 // ---------------------------------------------------------------- events
+
+const alertEndFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const alertEndCache = new Map<number, string>();
+function formatAlertEnd(ts: number): string {
+  const hit = alertEndCache.get(ts);
+  if (hit !== undefined) return hit;
+  const s = `until ${alertEndFmt.format(ts)}`;
+  if (alertEndCache.size > 256) alertEndCache.clear();
+  alertEndCache.set(ts, s);
+  return s;
+}
 
 /** Every event on the map with a score. Includes small ones, which only matter near a place. */
 export function collectEvents(data: Data, now: number): MapEvent[] {
@@ -198,7 +241,7 @@ export function collectEvents(data: Data, now: number): MapEvent[] {
   for (const f of features(data, 'alerts')) {
     const p = f.properties as Props;
     const ends = Date.parse(String(p.ends ?? p.expires));
-    const until = Number.isFinite(ends) ? `until ${new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(ends)}` : '';
+    const until = Number.isFinite(ends) ? formatAlertEnd(ends) : '';
     const where = String(p.areaDesc ?? '').split(';')[0];
     add('alerts', f, { title: String(p.event), sub: [where, until].filter(Boolean).join(', '), time: Date.parse(String(p.onset)) || null, score: SEVERITY[String(p.severity)] ?? 25 });
   }

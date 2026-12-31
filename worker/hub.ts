@@ -270,7 +270,7 @@ export class HeliosHub extends DurableObject<WorkerEnv> {
     purgeExpiredSessions();
 
     this.log = createConsoleLogger(config.logLevel, { app: 'helios' });
-    const onLayer = (m: LayerMessage) => this.onLayer(m);
+    const onLayer = (m: LayerMessage, rawJson?: string) => this.onLayer(m, rawJson);
 
     this.sources = [
       new PolledSource({ id: 'quakes', ...quakesSource(config.userAgent) }, onLayer, this.log),
@@ -394,9 +394,9 @@ export class HeliosHub extends DurableObject<WorkerEnv> {
     }
   }
 
-  private broadcast(message: unknown): void {
-    const data = JSON.stringify(message);
-    for (const ws of this.sockets()) {
+  private broadcastRaw(data: string, targets?: WebSocket[]): void {
+    const sockets = targets ?? this.sockets();
+    for (const ws of sockets) {
       try {
         ws.send(data);
       } catch {
@@ -405,8 +405,17 @@ export class HeliosHub extends DurableObject<WorkerEnv> {
     }
   }
 
-  private onLayer(m: LayerMessage): void {
-    this.broadcast(m);
+  private broadcast(message: unknown): void {
+    const sockets = this.sockets();
+    if (!sockets.length) return;
+    this.broadcastRaw(JSON.stringify(message), sockets);
+  }
+
+  private onLayer(m: LayerMessage, rawJson?: string): void {
+    const sockets = this.sockets();
+    if (sockets.length) {
+      this.broadcastRaw(rawJson ?? JSON.stringify(m), sockets);
+    }
     if (m.status.state !== 'ok' || m.status.note || (m.id !== 'incidents' && m.id !== 'outages')) return;
     const features = (this.sources.find((s) => s.id === m.id)?.data?.features ?? []) as {
       properties: { kind: string; customers?: number | null };
@@ -563,7 +572,7 @@ export class HeliosHub extends DurableObject<WorkerEnv> {
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment({ tokenHash });
       server.send(JSON.stringify({ type: 'hello', serverTime: Date.now(), user: session!.username }));
-      for (const s of this.sources) server.send(JSON.stringify(s.snapshot()));
+      for (const s of this.sources) server.send(s.snapshotJson());
       server.send(JSON.stringify({ type: 'baselines', list: baselines() }));
       this.lastClientAt = Date.now();
       this.lastHeartbeatAt = Date.now();

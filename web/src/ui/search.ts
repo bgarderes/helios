@@ -90,6 +90,7 @@ export class SearchPalette {
   private list: HTMLUListElement;
   private srcs: SearchSources;
   private hits: Hit[] = [];
+  private index: Hit[] = [];
   private active = 0;
   private timer = 0;
 
@@ -152,6 +153,7 @@ export class SearchPalette {
   open(): void {
     this.input.value = '';
     this.active = 0;
+    this.index = this.collectAll();
     this.render();
     if (!this.dialog.open) this.dialog.showModal();
     this.input.focus();
@@ -220,7 +222,7 @@ export class SearchPalette {
   private render(): void {
     const raw = this.input.value.trim().toLowerCase();
     const terms = raw ? raw.split(/\s+/).filter(Boolean) : [];
-    const all = this.collectAll();
+    const all = this.index;
     const matches = terms.length
       ? all
           .filter((h) => terms.every((t) => h.hay.includes(t)))

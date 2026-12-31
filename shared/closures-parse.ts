@@ -132,17 +132,79 @@ export function parseCcFeatures(d: number, data: CcRecord[], inArea: (lon: numbe
   return out;
 }
 
-/** Simple point-in-polygon check used by the browser when parsing raw closure feeds. */
-export function makeAreaChecker(bbox: { south: number; north: number; west: number; east: number }, outline?: [number, number][]) {
+/**
+ * Builds a flat Y-slab spatial index over a polygon ring so point-in-polygon
+ * checks touch only the ~2–4 edges overlapping `lat` with zero divisions.
+ */
+export function buildRingTester(ring: (readonly [number, number] | number[])[], bands = 64): (lon: number, lat: number) => boolean {
+  const n = ring.length;
+  if (n < 4) return () => true;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  const xi = new Float64Array(n);
+  const yi = new Float64Array(n);
+  const xj = new Float64Array(n);
+  const dy = new Float64Array(n);
+  const slope = new Float64Array(n);
+  const active = new Uint8Array(n);
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const px = ring[i][0];
+    const py = ring[i][1];
+    const qx = ring[j][0];
+    const qy = ring[j][1];
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    xi[i] = px;
+    yi[i] = py;
+    xj[i] = qx;
+    const d = qy - py;
+    dy[i] = d;
+    if (d !== 0) {
+      active[i] = 1;
+      slope[i] = (qx - px) / d;
+    }
+  }
+  const spanY = maxY - minY || 1;
+  const invBand = bands / spanY;
+  const tmp: number[][] = Array.from({ length: bands }, () => []);
+  for (let i = 0; i < n; i++) {
+    if (!active[i]) continue;
+    const y0 = yi[i];
+    const y1 = y0 + dy[i];
+    const lo = y0 < y1 ? y0 : y1;
+    const hi = y0 < y1 ? y1 : y0;
+    const b0 = Math.max(0, Math.min(bands - 1, Math.floor((lo - minY) * invBand)));
+    const b1 = Math.max(0, Math.min(bands - 1, Math.floor((hi - minY) * invBand)));
+    for (let b = b0; b <= b1; b++) tmp[b].push(i);
+  }
+  const buckets = tmp.map((arr) => Int32Array.from(arr));
+
   return (lon: number, lat: number): boolean => {
-    if (lat < bbox.south || lat > bbox.north || lon < bbox.west || lon > bbox.east) return false;
-    if (!outline || outline.length < 4) return true;
+    if (lat < minY || lat > maxY || lon < minX || lon > maxX) return false;
+    let b = Math.floor((lat - minY) * invBand);
+    if (b >= bands) b = bands - 1;
+    else if (b < 0) b = 0;
+    const list = buckets[b];
     let inside = false;
-    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-      const [xi, yi] = outline[i];
-      const [xj, yj] = outline[j];
-      if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      const y0 = yi[i];
+      const y1 = y0 + dy[i];
+      if ((y0 > lat) !== (y1 > lat) && lon < slope[i] * (lat - y0) + xi[i]) inside = !inside;
     }
     return inside;
+  };
+}
+
+/** Fast point-in-polygon check used by the browser when parsing raw closure feeds. */
+export function makeAreaChecker(bbox: { south: number; north: number; west: number; east: number }, outline?: [number, number][]) {
+  const test = outline && outline.length >= 4 ? buildRingTester(outline) : null;
+  return (lon: number, lat: number): boolean => {
+    if (lat < bbox.south || lat > bbox.north || lon < bbox.west || lon > bbox.east) return false;
+    return test ? test(lon, lat) : true;
   };
 }

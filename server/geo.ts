@@ -1,5 +1,6 @@
 /** Small, dependency-free geometry helpers (lon/lat degrees). */
 import caClipJson from '../config/ca-clip.json' with { type: 'json' };
+import { buildRingTester } from '../shared/closures-parse.ts';
 import { area, type BBox } from './config.ts';
 
 export type Position = [number, number] | number[];
@@ -108,11 +109,16 @@ const clipPolygon: Ring[] | null =
   area.clipToCalifornia && (caClipJson as { geometry?: PolygonGeom })?.geometry?.coordinates
     ? (caClipJson as { geometry: PolygonGeom }).geometry.coordinates
     : null;
+const clipOuterTest = clipPolygon ? buildRingTester(clipPolygon[0]) : null;
+const clipHoleTests = clipPolygon ? clipPolygon.slice(1).map((r) => buildRingTester(r)) : [];
 
 /** True when the point is in the area of interest (box, clipped to California where practical). */
 export function inArea(lon: number, lat: number): boolean {
   if (!inBBox(lon, lat, area.bbox)) return false;
-  return clipPolygon ? inPolygon(lon, lat, clipPolygon) : true;
+  if (!clipOuterTest) return true;
+  if (!clipOuterTest(lon, lat)) return false;
+  for (let k = 0; k < clipHoleTests.length; k++) if (clipHoleTests[k](lon, lat)) return false;
+  return true;
 }
 
 export const areaClipActive = clipPolygon !== null;

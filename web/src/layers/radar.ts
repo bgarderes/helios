@@ -1,5 +1,5 @@
 import type { Map as MlMap, MapGeoJSONFeature } from 'maplibre-gl';
-import { cropGrid, RADAR_PALETTE, readGrib, renderForecastPalette } from '../../../shared/grib';
+import { readGribAndCrop, renderForecastRgba32 } from '../../../shared/grib';
 import { DataLayer, el, type Description, type FC } from './base';
 
 /** NOAA's radar colors. The server draws the forecast in the same ones. */
@@ -43,6 +43,10 @@ export class RadarLayer extends DataLayer {
   private clientHrrr = false;
   private blobUrls = new Map<string, string>();
   private loading = 0;
+  private scratchCanvas: HTMLCanvasElement | null = null;
+  private scratchCtx: CanvasRenderingContext2D | null = null;
+  private scratchImg: ImageData | null = null;
+  private encodeChain: Promise<unknown> = Promise.resolve();
 
   /** The frames, or how far they have loaded, changed. */
   onChange?: () => void;
@@ -111,27 +115,28 @@ export class RadarLayer extends DataLayer {
       credentials: 'same-origin',
     });
     if (!res.ok) return null;
-    const patch = cropGrid(readGrib(new Uint8Array(await res.arrayBuffer())), this.box);
-    const { width, height, pixels } = renderForecastPalette(patch, 900, this.box);
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    const imgData = ctx.createImageData(width, height);
-    const out = imgData.data;
-    for (let i = 0; i < pixels.length; i++) {
-      const c = RADAR_PALETTE[pixels[i]];
-      const o = i * 4;
-      out[o] = c[0];
-      out[o + 1] = c[1];
-      out[o + 2] = c[2];
-      out[o + 3] = c[3];
-    }
-    ctx.putImageData(imgData, 0, 0);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) return null;
-    return URL.createObjectURL(blob);
+    const raw = new Uint8Array(await res.arrayBuffer());
+    const box = this.box;
+    // Serialize decode -> shared scratch canvas -> async toBlob while keeping network fetches parallel.
+    const task = this.encodeChain.then(async () => {
+      const patch = readGribAndCrop(raw, box);
+      const { width, height, rgba32 } = renderForecastRgba32(patch, 900, box);
+      if (!this.scratchCanvas || this.scratchCanvas.width !== width || this.scratchCanvas.height !== height) {
+        this.scratchCanvas = document.createElement('canvas');
+        this.scratchCanvas.width = width;
+        this.scratchCanvas.height = height;
+        this.scratchCtx = this.scratchCanvas.getContext('2d');
+        this.scratchImg = this.scratchCtx ? this.scratchCtx.createImageData(width, height) : null;
+      }
+      if (!this.scratchCtx || !this.scratchImg || !this.scratchCanvas) return null;
+      new Uint32Array(this.scratchImg.data.buffer).set(rgba32);
+      this.scratchCtx.putImageData(this.scratchImg, 0, 0);
+      const canvas = this.scratchCanvas;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      return blob ? URL.createObjectURL(blob) : null;
+    });
+    this.encodeChain = task.catch(() => {});
+    return task;
   }
 
   private async load(): Promise<void> {
